@@ -63,16 +63,16 @@ ssrpgtgbot/
 │   ├── config/                  # env + дефолты + валидация
 │   ├── content/                 # загрузка и валидация configs/content.yml
 │   ├── domain/                  # User, ModAction, Mute, RefPost, OutMessage, Event
-│   │   ├── mute/                # парсер длительности (d/h/m + д/ч/м)
-│   │   ├── refcode/             # паттерн, квота, дедуп
+│   │   ├── mute/                # парсер длительности (d/h/m + д/ч/м, пробелы)
 │   │   ├── frames/              # подсчёт кадров + AlbumBuffer
-│   │   └── layout/              # en<->ru раскладка
+│   │   └── layout/              # en<->ru раскладка (регистр теряется)
 │   ├── keyedlock/               # per-key mutex со счётчиком ссылок
 │   ├── render/                  # HTML-escape, mentions
-│   ├── service/                 # контракты (интерфейсы) + use-cases (Texts, Moderation)
+│   ├── service/                 # контракты + use-cases (Texts, Moderation, Automoderation)
 │   ├── storage/
 │   │   ├── store.go             # writeDB/readDB, Repositories, InTx
-│   │   └── moderation.go        # атомарные ApplyMute/ApplyUnmute/ExpireMutes
+│   │   ├── moderation.go        # атомарные ApplyMute/Unmute/Ban/Unban/ExpireMutes
+│   │   ├── users.go, events.go, ref.go # обёртки use-cases над Store.InTx
 │   │   ├── models.go
 │   │   ├── sql/                 # реализации на database/sql
 │   │   └── migrations/          # goose .sql (go:embed)
@@ -373,7 +373,7 @@ func (s *Store) InTx(ctx context.Context, fn func(r Repositories) error) (err er
 ## 8. Telegram-слой
 
 - Команды только `/`, регистрируются через `setMyCommands` при старте; имена и описания берутся из `configs/content.yml`. Префикс в `RegisterHandler` не указывается: `"mute"` + `bot.MatchTypeCommand` ловит `/mute` и `/mute@botusername`. Имена в конфиге валидируются как `^[a-z0-9_]{1,32}$`: `@` в `BotCommand.command` запрещён, а клиент Telegram сам дописывает `@Bot` в автодополнении в группах — серверно это не меняется.
-- `/rules` → список правил + inline-навигация `callback_data=rule:1.1` (`MatchTypePrefix` на `rule:`), deep-link `?start=rule_1.1`. Старые `.1.1` не работают.
+- `/rules` → просто текст «Ссылка на правила» без inline-клавиатуры; deep-link `?start=rule_1.1` отвечает текстом правила. Старые `.1.1` не работают, callback-навигация удалена.
 - `WithDefaultHandler` — для automoderation и неизвестных сообщений.
 - RU-алиасы (`/правила`, `/кадры` и т.д.) регистрируются через `RegisterHandlerRegexp`, т.к. Telegram помечает как `bot_command` только ASCII-команды; в `setMyCommands` попадают только ASCII-имена.
 - `bot.IsTooManyRequestsError(err)` → `RetryAfter`, exponential backoff для 5xx; `bot.ErrorForbidden` → логирование и продолжение.
@@ -399,12 +399,12 @@ func (s *Store) InTx(ctx context.Context, fn func(r Repositories) error) (err er
 
 Срабатывает при `chat.id == CHAT_ID && message_thread_id == REF_THREAD_ID`, не админ, не бот. Команды (`/refstats`) фильтром не трогаются.
 
-1. `UpsertUser`, записать событие, проверить идемпотентность.
-2. `kind`: есть `photo` → `photo` (подпись не превращает в текст); иначе `text`. Альбом (`media_group_id`) — одна отправка.
-3. Для `text` — проверка `[A-Za-z0-9]{4}`; нет совпадения → удаление + `deleted_bad_code` + лог со старым текстом.
-4. В `InTx`: `Claim` = `INSERT ... ON CONFLICT(user_id, day, kind) DO NOTHING`; `false` → удаление + `deleted_quota` + самоудаляющийся ответ.
-5. Если `REF_DEDUP_ENABLED` — проверка `content_hash` за окно → `deleted_duplicate`.
-6. Успех → `allowed`, извлечь `code`, инкремент статистики. `day = now.In(TZ)`, таймстемпы UTC.
+1. Идемпотентность по `update_id` — в middleware до хендлера; админы и боты пропускаются, команды не трогаются.
+2. `kind`: есть `photo` → `photo` (подпись не превращает в текст); иначе `text`. Альбом (`media_group_id`) входит в hash — повторы удаляются.
+3. Если `REF_DEDUP_ENABLED` — проверка `content_hash` за окно `REF_DEDUP_WINDOW_HOURS` → удаление + `deleted_duplicate`.
+4. Для `text` — проверка `[A-Za-z0-9]{4}`; нет совпадения → удаление + `deleted_bad_code` + лог со старым текстом (первые 100 символов).
+5. В `InTx`: `Claim` считает строки `(user_id, day, kind)` и разрешает вставку, только если count < `REF_{TEXT,PHOTO}_PER_DAY`; `false` → удаление + `deleted_quota` + самоудаляющийся ответ. Миграция `00003` сняла `UNIQUE(user,day,kind)`.
+6. Успех → статус `allowed`, извлечь `code`, записать событие `ref`. `day = now.In(TZ)` (локальный календарный день), таймстемпы UTC. Отклонённые сообщения пишутся только в `events` и не занимают квоту.
 
 ### 9.2 Модерация (реализовано)
 

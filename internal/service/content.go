@@ -69,8 +69,22 @@ func (t *Texts) Help() string {
 	return t.c.Texts.HelpTitle + "\n" + strings.Join(t.c.Texts.HelpLines, "\n")
 }
 
+// Welcome renders the greeting sent to the plateau topic for a new member.
+func (t *Texts) Welcome(mention string) string {
+	return fmt.Sprintf(t.c.Welcome.Greeting, mention) + "\n\n" +
+		t.c.Welcome.RulesNote + "\n" + t.c.Welcome.QuestionsNote
+}
+
+func (t *Texts) WelcomeLog(name string) string {
+	return fmt.Sprintf(t.c.Welcome.Log, name)
+}
+
 // RefQuotaExceeded is the short self-deleting answer in the referral topic.
 func (t *Texts) RefQuotaExceeded() string { return t.c.Ref.QuotaExceeded }
+
+func (t *Texts) RefDeletedBadCode(content string) string {
+	return fmt.Sprintf(t.c.Ref.DeletedBadCode, content)
+}
 
 // Moderation replies and log templates.
 

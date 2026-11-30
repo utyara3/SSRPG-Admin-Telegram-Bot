@@ -222,23 +222,33 @@ type RefRepo struct{ q Querier }
 
 func NewRefRepo(q Querier) *RefRepo { return &RefRepo{q: q} }
 
-func (r *RefRepo) Claim(ctx context.Context, p domain.RefPost) (bool, error) {
+// Claim records an allowed post unless the per-day quota for this content
+// kind is already exhausted. Must run inside InTx so counting and inserting
+// are atomic with respect to other workers.
+func (r *RefRepo) Claim(ctx context.Context, p domain.RefPost, limit int) (bool, error) {
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = time.Now()
 	}
-	res, err := r.q.ExecContext(ctx, `
-INSERT INTO ref_posts
-    (chat_id, thread_id, user_id, message_id, media_group_id, kind, code, content_hash, day, status)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (user_id, day, kind) DO NOTHING`,
-		p.ChatID, p.ThreadID, p.UserID, p.MessageID, nullString(p.MediaGroupID),
-		p.Kind, nullString(p.Code), nullString(p.ContentHash),
-		p.Day.UTC().Format(dayLayout), p.Status)
-	if err != nil {
+	if limit <= 0 {
+		return false, nil
+	}
+	day := p.Day.Format(dayLayout) // local calendar day, not UTC
+	var used int
+	if err := r.q.QueryRowContext(ctx, `
+SELECT COUNT(*) FROM ref_posts WHERE user_id = ? AND day = ? AND kind = ?`,
+		p.UserID, day, p.Kind).Scan(&used); err != nil {
 		return false, err
 	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	if used >= limit {
+		return false, nil
+	}
+	_, err := r.q.ExecContext(ctx, `
+INSERT INTO ref_posts
+    (chat_id, thread_id, user_id, message_id, media_group_id, kind, code, content_hash, day, status)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ChatID, p.ThreadID, p.UserID, p.MessageID, nullString(p.MediaGroupID),
+		p.Kind, nullString(p.Code), nullString(p.ContentHash), day, p.Status)
+	return err == nil, err
 }
 
 func (r *RefRepo) RecentByHash(ctx context.Context, hash string, since time.Time) ([]domain.RefPost, error) {
@@ -260,7 +270,7 @@ SELECT id, chat_id, thread_id, user_id, message_id, media_group_id, kind, code,
        content_hash, day, status, created_at
 FROM ref_posts
 WHERE user_id = ? AND day = ?
-ORDER BY created_at DESC`, userID, day.UTC().Format(dayLayout))
+ORDER BY created_at DESC`, userID, day.Format(dayLayout))
 	if err != nil {
 		return nil, err
 	}

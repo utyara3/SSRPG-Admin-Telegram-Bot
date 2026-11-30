@@ -41,9 +41,9 @@ type ModerationStore interface {
 
 // RefStore enforces the per-user/per-day referral quota.
 type RefStore interface {
-	// Claim is an INSERT ... ON CONFLICT DO NOTHING.
-	// false means the quota for this content kind is exhausted.
-	Claim(ctx context.Context, p domain.RefPost) (bool, error)
+	// Claim inserts an allowed post unless limit posts of this kind already
+	// exist for the local day. false means the quota is exhausted.
+	Claim(ctx context.Context, p domain.RefPost, user domain.User, limit int) (bool, error)
 	RecentByHash(ctx context.Context, hash string, since time.Time) ([]domain.RefPost, error)
 	ByUserDay(ctx context.Context, userID int64, day time.Time) ([]domain.RefPost, error)
 }

@@ -93,14 +93,15 @@ internal/config/                env + дефолты + валидация
 internal/content/               загрузка YAML (configs/content.yml) + валидация
 internal/domain/                User, ModAction, Mute, RefPost, Event, OutMessage
 internal/domain/frames/         подсчёт кадров + потокобезопасный AlbumBuffer
-internal/domain/mute/           парсер длительности мута (d/h/m, д/ч/м)
+internal/domain/mute/           парсер длительности (d/h/m, д/ч/м, пробелы)
+internal/domain/layout/         перевод раскладки en<->ru
 internal/keyedlock/             пер-ключевые мьютексы со счётчиком ссылок
 internal/render/                HTML-экранирование и упоминания пользователей
-internal/service/               интерфейсы и чистые use-cases (без Telegram/SQL)
-internal/storage/               writeDB/readDB, PRAGMA через DSN, goose-миграции, атомарные модерационные операции
+internal/service/               интерфейсы и use-cases (Texts, Moderation, Automoderation)
+internal/storage/               writeDB/readDB, PRAGMA через DSN, goose-миграции, атомарные операции
 internal/storage/sql/           репозитории поверх Querier (*sql.DB / *sql.Tx)
 internal/telegram/              gateway (Sender), router, handlers, middleware, keyboard
-internal/log/                   slog: stdout + файл + TelegramSink с admin_action-фильтром
+internal/log/                   slog: читаемый stdout + JSON-файл + TelegramSink с admin_action-фильтром
 configs/content.yml             редактируемые тексты, ссылки, правила и описания команд
 ```
 

@@ -115,6 +115,29 @@ func TestTargetFromArgsByID(t *testing.T) {
 	}
 }
 
+func TestTranslateHandler(t *testing.T) {
+	s := &fakeSender{}
+	u := textUpdate("/translate")
+	u.Message.ReplyToMessage = &models.Message{
+		ID: 5, Text: "Ghbdtn", From: &models.User{ID: 2, Username: "friend"},
+	}
+	Translate(s)(context.Background(), nil, u)
+	if len(s.sent) != 1 || s.sent[0].Text != "привет" || s.sent[0].ReplyToMessageID != 5 {
+		t.Fatalf("sent = %+v", s.sent)
+	}
+	if len(s.deleted) != 0 {
+		t.Fatalf("command message must stay: %v", s.deleted)
+	}
+}
+
+func TestTranslateWithoutReplyIsDeleted(t *testing.T) {
+	s := &fakeSender{}
+	Translate(s)(context.Background(), nil, textUpdate("/translate"))
+	if len(s.sent) != 0 || len(s.deleted) != 1 || s.deleted[0] != 7 {
+		t.Fatalf("sent=%+v deleted=%v", s.sent, s.deleted)
+	}
+}
+
 func TestFramesHandlerWithReply(t *testing.T) {
 	s := &fakeSender{}
 	texts, _ := testDeps(t)
