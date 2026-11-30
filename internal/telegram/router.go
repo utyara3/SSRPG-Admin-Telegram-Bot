@@ -9,6 +9,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"ssrpgtgbot/internal/config"
+	"ssrpgtgbot/internal/content"
 	"ssrpgtgbot/internal/domain/frames"
 	"ssrpgtgbot/internal/service"
 	"ssrpgtgbot/internal/telegram/handlers"
@@ -17,14 +18,20 @@ import (
 // Deps is everything the router needs to wire handlers.
 type Deps struct {
 	Config       *config.Config
+	Content      *content.Content
 	Logger       *slog.Logger
 	Sender       service.Sender
 	Health       service.HealthChecker
 	FramesBuffer *frames.AlbumBuffer
+	Moderation   *service.Moderation
 }
 
 // Register wires handlers and publishes the ASCII command list to Telegram.
+// Command names are always bare (no "@botusername"): Telegram itself adds the
+// username to autocomplete in groups, and BotCommand.command does not allow
+// '@' (see Bot API). Handlers still accept both /cmd and /cmd@bot.
 func Register(ctx context.Context, b *bot.Bot, d Deps) error {
+	texts := service.NewTexts(d.Content)
 	h := func(pattern string, typ bot.HandlerType, handler bot.HandlerFunc) {
 		b.RegisterHandler(typ, pattern, bot.MatchTypeCommand, handler)
 	}
@@ -35,54 +42,58 @@ func Register(ctx context.Context, b *bot.Bot, d Deps) error {
 		b.RegisterHandlerRegexp(typ, re, handler)
 	}
 
-	h("start", bot.HandlerTypeMessageText, handlers.Start(d.Sender))
-	h("help", bot.HandlerTypeMessageText, handlers.TextReply(d.Sender, service.HelpText()))
+	h("start", bot.HandlerTypeMessageText, handlers.Start(d.Sender, texts, d.Content))
+	h("help", bot.HandlerTypeMessageText, handlers.TextReply(d.Sender, texts.Help()))
 	h("ping", bot.HandlerTypeMessageText, handlers.Ping(d.Sender, d.Health))
 
-	rules := handlers.Rules(d.Sender)
+	rules := handlers.Rules(d.Sender, texts, d.Content)
 	h("rules", bot.HandlerTypeMessageText, rules)
 	alias("правила", bot.HandlerTypeMessageText, rules)
 
-	aac := handlers.TextReply(d.Sender, service.AACText())
+	aac := handlers.TextReply(d.Sender, texts.AAC())
 	h("aac", bot.HandlerTypeMessageText, aac)
 	alias("паа", bot.HandlerTypeMessageText, aac)
 
-	manual := handlers.TextReply(d.Sender, service.ManualText())
+	manual := handlers.TextReply(d.Sender, texts.Manual())
 	h("manual", bot.HandlerTypeMessageText, manual)
 	alias("мануал", bot.HandlerTypeMessageText, manual)
 
-	dysan := handlers.TextReply(d.Sender, service.DysanText())
+	dysan := handlers.TextReply(d.Sender, texts.Dysan())
 	h("dysan", bot.HandlerTypeMessageText, dysan)
 	alias("дися", bot.HandlerTypeMessageText, dysan)
 
-	lb := handlers.TextReply(d.Sender, service.LBText())
+	lb := handlers.TextReply(d.Sender, texts.LB())
 	h("lb", bot.HandlerTypeMessageText, lb)
 	alias("лб", bot.HandlerTypeMessageText, lb)
 
-	framesHandler := handlers.Frames(d.Sender, d.FramesBuffer)
+	framesHandler := handlers.Frames(d.Sender, d.FramesBuffer, texts)
 	h("frames", bot.HandlerTypeMessageText, framesHandler)
 	h("frames", bot.HandlerTypePhotoCaption, framesHandler)
 	alias("кадры", bot.HandlerTypeMessageText, framesHandler)
 	alias("кадры", bot.HandlerTypePhotoCaption, framesHandler)
 
-	b.RegisterHandler(bot.HandlerTypeCallbackQueryData, "rule:", bot.MatchTypePrefix,
-		handlers.RuleCallback(d.Sender))
-	b.RegisterHandler(bot.HandlerTypeCallbackQueryData, "rules:list", bot.MatchTypeExact,
-		handlers.RulesListCallback(d.Sender))
+	mute := handlers.Mute(d.Sender, d.Moderation, d.Config, texts)
+	h("mute", bot.HandlerTypeMessageText, mute)
+	alias("мут", bot.HandlerTypeMessageText, mute)
 
-	_, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{
-		Commands: []models.BotCommand{
-			{Command: "start", Description: "Начать работу / открыть правило по ссылке"},
-			{Command: "help", Description: "Список команд"},
-			{Command: "rules", Description: "Ссылка на правила и навигация"},
-			{Command: "frames", Description: "Перевести время в кадры"},
-			{Command: "aac", Description: "Скрипт AAC"},
-			{Command: "manual", Description: "Мануал по Stonescript"},
-			{Command: "dysan", Description: "Гайд и видео Дисангелоса"},
-			{Command: "lb", Description: "Лидерборд"},
-			{Command: "ping", Description: "Проверка работоспособности бота"},
-		},
-	})
+	unmute := handlers.Unmute(d.Sender, d.Moderation, d.Config, texts)
+	h("unmute", bot.HandlerTypeMessageText, unmute)
+	alias("размут", bot.HandlerTypeMessageText, unmute)
+
+	mutes := handlers.Mutes(d.Sender, d.Moderation, d.Config, texts)
+	h("mutes", bot.HandlerTypeMessageText, mutes)
+	alias("муты", bot.HandlerTypeMessageText, mutes)
+
+	b.RegisterHandler(bot.HandlerTypeCallbackQueryData, "rule:", bot.MatchTypePrefix,
+		handlers.RuleCallback(d.Sender, texts, d.Content))
+	b.RegisterHandler(bot.HandlerTypeCallbackQueryData, "rules:list", bot.MatchTypeExact,
+		handlers.RulesListCallback(d.Sender, texts, d.Content))
+
+	commands := make([]models.BotCommand, 0, len(d.Content.Commands))
+	for _, cmd := range d.Content.Commands {
+		commands = append(commands, models.BotCommand{Command: cmd.Name, Description: cmd.Description})
+	}
+	_, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: commands})
 	return err
 }
 

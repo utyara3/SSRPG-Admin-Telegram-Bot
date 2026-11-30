@@ -1,45 +1,209 @@
-// Package content holds the reply texts, links and rule definitions ported
-// verbatim from the retired Python bot's data/messages.py.
+// Package content loads the bot's editable texts, links, rules and command
+// descriptions from a YAML file. The file contains no secrets and is safe to
+// commit to a public repository.
 package content
 
-// Links are copied verbatim from the old bot.
-const (
-	RulesURL      = "https://t.me/c/2463843619/64567/246560"
-	PinURL        = "https://t.me/c/2463843619/1/128852"
-	ManualURL     = "https://stonestoryrpg.com/ru/stonescript/manual.html"
-	DysanGuideURL = "https://t.me/c/2463843619/1/325920"
-	DysanVideoURL = "https://t.me/c/2463843619/1/205116"
-	LBURL         = "https://t.me/c/2463843619/2958/337292"
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
-// Rules are copied verbatim from the old bot (including punctuation).
-var Rules = map[string]string{
-	"0":   "Будьте адекватны!",
-	"1.1": "Никаких оскорблений!",
-	"1.2": "Без конфликтов!",
-	"1.3": "Общайтесь по теме ветки!",
-	"1.4": "Без спама/рекламы!",
-	"1.5": "Уважайте модераторов!",
-	"1.6": "Без политики!",
-	"2.1": "Никакого NSFW контента!",
-	"2.2": "Спойлеры к игре скрывайте под спойлером!",
-	"3.1": "Код можно отправлять только раз в день!",
-	"3.2": "В артах публикуются только арты по игре!",
-	"3.3": "В Плато приветствуются новые участники!",
+// Content is the full set of editable, non-secret bot data.
+type Content struct {
+	Links      Links        `yaml:"links"`
+	Rules      []Rule       `yaml:"rules"`
+	AAC        string       `yaml:"aac"`
+	Texts      Texts        `yaml:"texts"`
+	Keyboard   Keyboard     `yaml:"keyboard"`
+	Commands   []BotCommand `yaml:"commands"`
+	Moderation Moderation   `yaml:"moderation"`
+	Welcome    Welcome      `yaml:"welcome"`
+	Ref        Ref          `yaml:"ref"`
+
+	ruleIndex map[string]int
 }
 
-// RuleKeys is a stable display order for inline navigation.
-var RuleKeys = []string{
-	"0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "2.1", "2.2", "3.1", "3.2", "3.3",
+// Links are copied verbatim from the old bot.
+type Links struct {
+	Rules      string `yaml:"rules"`
+	Pin        string `yaml:"pin"`
+	Manual     string `yaml:"manual"`
+	DysanGuide string `yaml:"dysan_guide"`
+	DysanVideo string `yaml:"dysan_video"`
+	LB         string `yaml:"lb"`
 }
 
-// AAC is copied verbatim, including leading spaces in the Stonescript.
-const AAC = `?item.right.state = 3
-  ?totaltime % 2 = 0
-    equipR triskelion
-  :
-    equipR dash
-  equip @item.right@
-?item.left.state = 3
-  equipL triskelion
-  equipL @item.left@`
+// Rule is one numbered rule; the file order is the navigation order.
+type Rule struct {
+	Key  string `yaml:"key"`
+	Text string `yaml:"text"`
+}
+
+// Texts are user-facing reply strings. Format placeholders (%s, %d) are
+// documented in configs/content.yml.
+type Texts struct {
+	RulesLink      string   `yaml:"rules_link"`
+	ManualLink     string   `yaml:"manual_link"`
+	DysanGuideLink string   `yaml:"dysan_guide_link"`
+	DysanVideoLink string   `yaml:"dysan_video_link"`
+	LBLink         string   `yaml:"lb_link"`
+	FramesEmpty    string   `yaml:"frames_empty"`
+	FramesResult   string   `yaml:"frames_result"`
+	StartGreeting  string   `yaml:"start_greeting"`
+	RuleNotFound   string   `yaml:"rule_not_found"`
+	HelpTitle      string   `yaml:"help_title"`
+	HelpLines      []string `yaml:"help_lines"`
+}
+
+// Keyboard holds inline button captions.
+type Keyboard struct {
+	Rules string `yaml:"rules"`
+	Pin   string `yaml:"pin"`
+	Back  string `yaml:"back"`
+}
+
+// BotCommand is one entry of setMyCommands. Telegram only accepts lowercase
+// ASCII letters, digits and underscores as a command name.
+type BotCommand struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+}
+
+// Moderation holds replies and log templates for moderation commands.
+type Moderation struct {
+	NoRights       string `yaml:"no_rights"`
+	NoTarget       string `yaml:"no_target"`
+	UnmuteNoTarget string `yaml:"unmute_no_target"`
+	MuteOK         string `yaml:"mute_ok"`
+	MuteFail       string `yaml:"mute_fail"`
+	UnmuteOK       string `yaml:"unmute_ok"`
+	UnmuteFail     string `yaml:"unmute_fail"`
+	MutesEmpty     string `yaml:"mutes_empty"`
+	MutesFail      string `yaml:"mutes_fail"`
+	MutesHeader    string `yaml:"mutes_header"`
+	MutesLine      string `yaml:"mutes_line"`
+	Forever        string `yaml:"forever"`
+	LogMute        string `yaml:"log_mute"`
+	LogUnmute      string `yaml:"log_unmute"`
+}
+
+// Welcome and Ref are reserved for stage 4 but live here so all editable
+// texts have a single home.
+type Welcome struct {
+	Greeting      string `yaml:"greeting"`
+	RulesNote     string `yaml:"rules_note"`
+	QuestionsNote string `yaml:"questions_note"`
+	Log           string `yaml:"log"`
+}
+
+type Ref struct {
+	DeletedBadCode string `yaml:"deleted_bad_code"`
+}
+
+var commandNameRE = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+
+// Load reads path, falling back to ./<basename> in the current directory when
+// path itself does not exist (mirrors the .env lookup). An explicit absolute
+// path is never replaced by a fallback.
+func Load(path string) (*Content, error) {
+	if strings.TrimSpace(path) == "" {
+		path = "configs/content.yml"
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) || filepath.IsAbs(path) {
+			return nil, fmt.Errorf("content: read %s: %w", path, err)
+		}
+		fallback := filepath.Base(path)
+		data, err = os.ReadFile(fallback)
+		if err != nil {
+			return nil, fmt.Errorf("content: read %s (also tried %s): %w", path, fallback, err)
+		}
+	}
+
+	c := &Content{}
+	if err := yaml.Unmarshal(data, c); err != nil {
+		return nil, fmt.Errorf("content: parse YAML: %w", err)
+	}
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Validate checks the invariants the rest of the bot relies on.
+func (c *Content) Validate() error {
+	var problems []string
+	for name, value := range map[string]string{
+		"links.rules": c.Links.Rules, "links.pin": c.Links.Pin,
+		"links.manual": c.Links.Manual, "links.dysan_guide": c.Links.DysanGuide,
+		"links.dysan_video": c.Links.DysanVideo, "links.lb": c.Links.LB,
+		"aac": c.AAC, "texts.rules_link": c.Texts.RulesLink,
+		"texts.frames_result": c.Texts.FramesResult,
+		"keyboard.rules":      c.Keyboard.Rules, "keyboard.back": c.Keyboard.Back,
+	} {
+		if strings.TrimSpace(value) == "" {
+			problems = append(problems, name+" must not be empty")
+		}
+	}
+	if len(c.Rules) == 0 {
+		problems = append(problems, "rules must not be empty")
+	}
+	c.ruleIndex = make(map[string]int, len(c.Rules))
+	for i, r := range c.Rules {
+		if r.Key == "" || r.Text == "" {
+			problems = append(problems, fmt.Sprintf("rules[%d]: key and text are required", i))
+		}
+		if _, dup := c.ruleIndex[r.Key]; dup {
+			problems = append(problems, fmt.Sprintf("rules[%d]: duplicate key %q", i, r.Key))
+		}
+		c.ruleIndex[r.Key] = i
+	}
+	seen := make(map[string]bool, len(c.Commands))
+	for i, cmd := range c.Commands {
+		if !commandNameRE.MatchString(cmd.Name) {
+			// A command name must never contain '@' or the bot username: Telegram
+			// clients append the username themselves when showing the menu.
+			problems = append(problems, fmt.Sprintf("commands[%d]: invalid name %q", i, cmd.Name))
+		}
+		if strings.TrimSpace(cmd.Description) == "" {
+			problems = append(problems, fmt.Sprintf("commands[%d]: description is required", i))
+		}
+		if seen[cmd.Name] {
+			problems = append(problems, fmt.Sprintf("commands[%d]: duplicate name %q", i, cmd.Name))
+		}
+		seen[cmd.Name] = true
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("content: invalid values:\n  - %s", strings.Join(problems, "\n  - "))
+	}
+	return nil
+}
+
+// Rule returns the text of rule key and whether it exists.
+func (c *Content) Rule(key string) (string, bool) {
+	if i, ok := c.ruleIndex[key]; ok {
+		return c.Rules[i].Text, true
+	}
+	for _, r := range c.Rules {
+		if r.Key == key {
+			return r.Text, true
+		}
+	}
+	return "", false
+}
+
+// RuleKeys returns keys in their configured display order.
+func (c *Content) RuleKeys() []string {
+	keys := make([]string, 0, len(c.Rules))
+	for _, r := range c.Rules {
+		keys = append(keys, r.Key)
+	}
+	return keys
+}

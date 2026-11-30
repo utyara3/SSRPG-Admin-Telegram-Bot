@@ -14,18 +14,26 @@ type Clock interface {
 	Now() time.Time
 }
 
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
+// NewRealClock returns the production Clock.
+func NewRealClock() Clock { return realClock{} }
+
 // Users persists Telegram users.
 type Users interface {
 	Upsert(ctx context.Context, u domain.User) error
 	Get(ctx context.Context, id int64) (domain.User, error)
 }
 
-// ModerationStore persists moderation audit and current mutes.
+// ModerationStore persists moderation audit and current mutes. ApplyMute and
+// ApplyUnmute are atomic: users, audit row and mute state change together.
 type ModerationStore interface {
-	RecordAction(ctx context.Context, a domain.ModAction) error
-	UpsertMute(ctx context.Context, m domain.Mute) error
+	ApplyMute(ctx context.Context, a domain.ModAction, m domain.Mute, actor, target domain.User) error
+	ApplyUnmute(ctx context.Context, a domain.ModAction, actor, target domain.User) error
 	ActiveMutes(ctx context.Context, chatID int64) ([]domain.Mute, error)
-	ExpireMutes(ctx context.Context, before time.Time) error
+	ExpireMutes(ctx context.Context, before time.Time) (int64, error)
 }
 
 // RefStore enforces the per-user/per-day referral quota.
@@ -54,5 +62,6 @@ type Sender interface {
 	Edit(ctx context.Context, chatID int64, messageID int, text string, keyboard *domain.InlineKeyboard) error
 	Delete(ctx context.Context, chatID int64, messageID int) error
 	Restrict(ctx context.Context, chatID, userID int64, until time.Time) error
+	LiftRestrictions(ctx context.Context, chatID, userID int64) error
 	AnswerCallback(ctx context.Context, callbackID, text string) error
 }

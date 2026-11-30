@@ -28,6 +28,7 @@ type Config struct {
 
 	// Optional, with defaults.
 	DBDSN             string `env:"DB_DSN" envDefault:"file:data/bot.db"`
+	ContentFile       string `env:"CONTENT_FILE" envDefault:"configs/content.yml"`
 	LogLevel          string `env:"LOG_LEVEL" envDefault:"info"`
 	LogFile           string `env:"LOG_FILE" envDefault:"logs/bot.log"`
 	TZ                string `env:"TZ" envDefault:"Europe/Moscow"`

@@ -162,11 +162,21 @@ ORDER BY created_at DESC`, chatID, ts(time.Now()))
 	return out, rows.Err()
 }
 
-func (r *ModRepo) ExpireMutes(ctx context.Context, before time.Time) error {
-	_, err := r.q.ExecContext(ctx, `
+// DeleteMute removes the current mute of a user in a chat.
+func (r *ModRepo) DeleteMute(ctx context.Context, chatID, userID int64) error {
+	_, err := r.q.ExecContext(ctx, `DELETE FROM mutes WHERE chat_id = ? AND user_id = ?`, chatID, userID)
+	return err
+}
+
+// ExpireMutes deletes mutes whose deadline has passed and returns their count.
+func (r *ModRepo) ExpireMutes(ctx context.Context, before time.Time) (int64, error) {
+	res, err := r.q.ExecContext(ctx, `
 DELETE FROM mutes
 WHERE until_date IS NOT NULL AND until_date <= ?`, ts(before))
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // RefRepo enforces the per-user/per-day referral quota.

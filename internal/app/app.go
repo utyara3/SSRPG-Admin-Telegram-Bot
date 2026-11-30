@@ -13,8 +13,10 @@ import (
 	"github.com/go-telegram/bot"
 
 	"ssrpgtgbot/internal/config"
+	"ssrpgtgbot/internal/content"
 	"ssrpgtgbot/internal/domain/frames"
 	"ssrpgtgbot/internal/log"
+	"ssrpgtgbot/internal/service"
 	"ssrpgtgbot/internal/storage"
 	"ssrpgtgbot/internal/telegram"
 	"ssrpgtgbot/internal/telegram/handlers"
@@ -25,6 +27,10 @@ import (
 // in the strict order described in PLAN.md §11.
 func Run() error {
 	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	contentData, err := content.Load(cfg.ContentFile)
 	if err != nil {
 		return err
 	}
@@ -43,12 +49,23 @@ func Run() error {
 		return fmt.Errorf("app: storage: %w", err)
 	}
 
+	// Sweep expired mutes on every start: a restart must not keep a user
+	// restricted after their deadline has passed.
+	modStore := storage.NewModerationStore(store)
+	expired, err := modStore.ExpireMutes(ctx, time.Now())
+	if err != nil {
+		logger.Error("expired mutes sweep failed", slog.Any("err", err))
+	} else if expired > 0 {
+		logger.Info("expired mutes swept", slog.Int64("count", expired))
+	}
+
 	b, err := bot.New(cfg.BotToken,
 		bot.WithWorkers(4),
 		bot.WithMiddlewares(
 			middleware.Recover(logger),
 			middleware.Slog(logger),
 			middleware.Idempotency(store.Write().Updates, logger),
+			middleware.CommandLog(logger, cfg.IsAdmin),
 		),
 		bot.WithDefaultHandler(telegram.DefaultHandler(logger)),
 		bot.WithErrorsHandler(telegram.ErrorsHandler(logger)),
@@ -62,17 +79,23 @@ func Run() error {
 	gateway := telegram.NewGateway(b, logger.With(slog.String("logger", "ChatLogger.gateway")))
 	logSink.SetSender(gateway.SendLog)
 
+	texts := service.NewTexts(contentData)
 	// Album captions for /frames arrive in different workers; the buffer
 	// stitches them together with a debounce and a bounded lifetime.
 	framesBuffer := frames.NewAlbumBuffer(750*time.Millisecond, time.Minute,
-		handlers.FramesAlbumReady(gateway))
+		handlers.FramesAlbumReady(gateway, texts))
+
+	moderation := service.NewModeration(modStore, gateway, service.NewRealClock(), texts,
+		cfg.Location(), cfg.IsAdmin)
 
 	if err := telegram.Register(ctx, b, telegram.Deps{
 		Config:       cfg,
+		Content:      contentData,
 		Logger:       logger,
 		Sender:       gateway,
 		Health:       store,
 		FramesBuffer: framesBuffer,
+		Moderation:   moderation,
 	}); err != nil {
 		framesBuffer.Close()
 		_ = store.Close()
@@ -84,7 +107,8 @@ func Run() error {
 	// only receives records explicitly sent via log.AdminAction (AGENTS.md).
 	logger.Info("bot started",
 		slog.Int("workers", 4),
-		slog.String("db", cfg.DBDSN))
+		slog.String("db", cfg.DBDSN),
+		slog.String("content_file", cfg.ContentFile))
 
 	stopped := make(chan struct{})
 	go func() {
@@ -101,24 +125,22 @@ func Run() error {
 		logger.Warn("polling stopped unexpectedly")
 	}
 
-	// Step 2: a fresh context is mandatory — ctx is already cancelled.
-	shutdownCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
-	defer done()
-	if _, err := b.Close(shutdownCtx); err != nil {
-		logger.Warn("bot close failed", slog.Any("err", err))
-	}
-
-	// Step 3: wait for all workers and their transactions to finish.
+	// We deliberately do NOT call the Bot API `close` method here: it is meant
+	// only for moving a bot between local servers and returns 429 (retry_after
+	// up to 600s) during the first 10 minutes after launch — which is exactly
+	// what the old shutdown path logged on every dev restart. Cancelling ctx is
+	// enough to stop getUpdates; the HTTP client needs no explicit close.
+	// Step 2: wait for all workers and their transactions to finish.
 	<-stopped
 	logger.Info("polling stopped")
 
-	// Step 4: flush buffered albums, then only now is it safe to close the DB.
+	// Step 3: flush buffered albums, then only now is it safe to close the DB.
 	framesBuffer.Close()
 	if err := store.Close(); err != nil {
 		logger.Error("storage close failed", slog.Any("err", err))
 	}
 
-	// Step 5: flush Telegram logs last, so shutdown logs are not lost.
+	// Step 4: flush Telegram logs last, so shutdown logs are not lost.
 	_ = logSink.FlushAndClose()
 	return nil
 }

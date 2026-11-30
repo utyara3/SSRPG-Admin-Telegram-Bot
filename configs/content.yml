@@ -1,0 +1,135 @@
+# Редактируемые тексты, ссылки и другие данные бота.
+# Секретов здесь НЕТ — файл спокойно коммитится в публичный репозиторий.
+#
+# Путь задаётся переменной CONTENT_FILE (по умолчанию configs/content.yml).
+# Если файл не найден по указанному пути, бот пробует ./content.yml в CWD.
+# Незаполненные поля остаются пустыми — проверка обязательных полей при старте.
+
+links:
+  rules: https://t.me/c/2463843619/64567/246560
+  pin: https://t.me/c/2463843619/1/128852
+  manual: https://stonestoryrpg.com/ru/stonescript/manual.html
+  dysan_guide: https://t.me/c/2463843619/1/325920
+  dysan_video: https://t.me/c/2463843619/1/205116
+  lb: https://t.me/c/2463843619/2958/337292
+
+# Порядок элементов задаёт порядок кнопок навигации.
+rules:
+  - key: "0"
+    text: Будьте адекватны!
+  - key: "1.1"
+    text: Никаких оскорблений!
+  - key: "1.2"
+    text: Без конфликтов!
+  - key: "1.3"
+    text: Общайтесь по теме ветки!
+  - key: "1.4"
+    text: Без спама/рекламы!
+  - key: "1.5"
+    text: Уважайте модераторов!
+  - key: "1.6"
+    text: Без политики!
+  - key: "2.1"
+    text: Никакого NSFW контента!
+  - key: "2.2"
+    text: Спойлеры к игре скрывайте под спойлером!
+  - key: "3.1"
+    text: Код можно отправлять только раз в день!
+  - key: "3.2"
+    text: В артах публикуются только арты по игре!
+  - key: "3.3"
+    text: В Плато приветствуются новые участники!
+
+# Отступы в Stonescript важны — блок scalar '|-' их сохраняет.
+aac: |-
+  ?item.right.state = 3
+    ?totaltime % 2 = 0
+      equipR triskelion
+    :
+      equipR dash
+    equip @item.right@
+  ?item.left.state = 3
+    equipL triskelion
+    equipL @item.left@
+
+texts:
+  rules_link: Ссылка на правила
+  manual_link: Ссылка на мануал
+  dysan_guide_link: Гайд на Дисангелоса
+  dysan_video_link: Видео прохождение
+  lb_link: Ссылка на лидерборд
+  frames_empty: Нет текста для обработки.
+  frames_result: "%d кадров"
+  start_greeting: Привет! Используйте /rules, чтобы посмотреть правила, и /help для списка команд.
+  rule_not_found: Правило не найдено
+  help_title: <b>Команды бота</b>
+  help_lines:
+    - /rules — ссылка на правила и навигация по ним
+    - /aac — скрипт AAC
+    - /manual — мануал по Stonescript
+    - /dysan — гайд и видео прохождения
+    - /lb — лидерборд
+    - /frames [текст] — перевести дни/часы/минуты/секунды/кадры в кадры
+    - /mute [время] [причина] — замьютить пользователя (ответом на его сообщение)
+    - /unmute — снять мут (ответом на сообщение)
+    - /mutes — список активных мутов
+    - /ping — проверка работоспособности
+
+# Тексты кнопок; pin пока не используется, зарезервирован для этапа 4.
+keyboard:
+  rules: "📜 Правила"
+  pin: "📌 Закреп"
+  back: К списку правил
+
+# setMyCommands: только ASCII-имена, без @username (Telegram запрещает '@' в имени).
+commands:
+  - name: start
+    description: Начать работу / открыть правило по ссылке
+  - name: help
+    description: Список команд
+  - name: rules
+    description: Ссылка на правила и навигация
+  - name: frames
+    description: Перевести время в кадры
+  - name: aac
+    description: Скрипт AAC
+  - name: manual
+    description: Мануал по Stonescript
+  - name: dysan
+    description: Гайд и видео Дисангелоса
+  - name: lb
+    description: Лидерборд
+  - name: mute
+    description: Замьютить пользователя (ответом на сообщение)
+  - name: unmute
+    description: Снять мут (ответом на сообщение)
+  - name: mutes
+    description: Активные муты
+  - name: ping
+    description: Проверка работоспособности бота
+
+moderation:
+  no_rights: "❌ Недостаточно прав"
+  no_target: "Ответьте на сообщение нарушителя: /mute [время]"
+  unmute_no_target: "Ответьте на сообщение нарушителя: /unmute"
+  mute_ok: "✅ %s замьючен."
+  mute_fail: "❌ Не удалось выдать мут"
+  unmute_ok: "✅ %s размьючен."
+  unmute_fail: "❌ Не удалось снять мут"
+  mutes_empty: Активных мутов нет.
+  mutes_fail: "❌ Не удалось получить список мутов"
+  mutes_header: "Активные муты:"
+  mutes_line: "• %s — %s"
+  forever: навсегда
+  log_mute: "🛑 Мут выдан %s\n - Кем: %s\n - Время: %s"
+  log_unmute: "✅ Мут снят с %s\n - Кем: %s"
+
+# Зарезервировано для этапа 4 — тексты уже здесь, чтобы править их в одном месте.
+welcome:
+  greeting: "✨ Добро пожаловать, %s!"
+  rules_note: "📜 Ознакомьтесь с правилами в канале Информация"
+  questions_note: "💬 Вопросы по игре — в канале Главная."
+  log: "Новый участник: %s"
+
+ref:
+  deleted_bad_code: "Удалено сообщение из реф. кодов не подходящее под паттерн: %.100s..."

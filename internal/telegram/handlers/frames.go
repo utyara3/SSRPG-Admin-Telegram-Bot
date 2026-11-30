@@ -15,7 +15,7 @@ import (
 
 // Frames answers /frames. Album captions are buffered: all photos of a media
 // group are joined and answered once, after the group goes quiet.
-func Frames(sender service.Sender, buffer *frames.AlbumBuffer) bot.HandlerFunc {
+func Frames(sender service.Sender, buffer *frames.AlbumBuffer, texts *service.Texts) bot.HandlerFunc {
 	return func(ctx context.Context, _ *bot.Bot, u *models.Update) {
 		msg := messageOf(u)
 		if msg == nil {
@@ -30,12 +30,12 @@ func Frames(sender service.Sender, buffer *frames.AlbumBuffer) bot.HandlerFunc {
 			})
 			return
 		}
-		reply(ctx, sender, msg, service.FramesText(framesInput(msg)), nil)
+		reply(ctx, sender, msg, texts.Frames(framesInput(msg)), nil)
 	}
 }
 
 // FramesAlbumReady is the callback given to AlbumBuffer at wiring time.
-func FramesAlbumReady(sender service.Sender) frames.ReadyFunc {
+func FramesAlbumReady(sender service.Sender, texts *service.Texts) frames.ReadyFunc {
 	return func(ctx context.Context, items []frames.Item) {
 		if len(items) == 0 {
 			return
@@ -50,7 +50,7 @@ func FramesAlbumReady(sender service.Sender) frames.ReadyFunc {
 		if _, err := sender.Send(ctx, domain.OutMessage{
 			ChatID:           first.ChatID,
 			ThreadID:         first.ThreadID,
-			Text:             service.FramesText(strings.Join(parts, " ")),
+			Text:             texts.Frames(strings.Join(parts, " ")),
 			ReplyToMessageID: first.MessageID,
 		}); err != nil {
 			logctx.From(ctx).Error("frames album: failed to send reply", "err", err)

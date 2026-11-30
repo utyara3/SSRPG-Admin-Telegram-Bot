@@ -7,29 +7,30 @@ import (
 )
 
 // Rules is the single URL button used by the old bot's "Ссылка на правила".
-func Rules() *domain.InlineKeyboard {
+func Rules(c *content.Content) *domain.InlineKeyboard {
 	return &domain.InlineKeyboard{Rows: [][]domain.InlineButton{{
-		{Text: "📜 Правила", URL: content.RulesURL},
+		{Text: c.Keyboard.Rules, URL: c.Links.Rules},
 	}}}
 }
 
 // RuleNav shows the rules link plus callback buttons for every rule key.
-func RuleNav() *domain.InlineKeyboard {
+func RuleNav(c *content.Content) *domain.InlineKeyboard {
 	rows := [][]domain.InlineButton{{
-		{Text: "📜 Правила", URL: content.RulesURL},
+		{Text: c.Keyboard.Rules, URL: c.Links.Rules},
 	}}
 	const perRow = 4
-	for i := 0; i < len(content.RuleKeys); i += perRow {
+	keys := c.RuleKeys()
+	for i := 0; i < len(keys); i += perRow {
 		end := i + perRow
-		if end > len(content.RuleKeys) {
-			end = len(content.RuleKeys)
+		if end > len(keys) {
+			end = len(keys)
 		}
 		row := make([]domain.InlineButton, 0, end-i)
-		for _, key := range content.RuleKeys[i:end] {
+		for _, key := range keys[i:end] {
 			row = append(row, domain.InlineButton{Text: key, CallbackData: "rule:" + key})
 		}
 		rows = append(rows, row)
 	}
-	rows = append(rows, []domain.InlineButton{{Text: "К списку правил", CallbackData: "rules:list"}})
+	rows = append(rows, []domain.InlineButton{{Text: c.Keyboard.Back, CallbackData: "rules:list"}})
 	return &domain.InlineKeyboard{Rows: rows}
 }
