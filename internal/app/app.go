@@ -71,6 +71,8 @@ func Run() error {
 		return fmt.Errorf("app: register commands: %w", err)
 	}
 
+	// Lifecycle logs deliberately stay in stdout/file. The Telegram log topic
+	// only receives records explicitly sent via log.AdminAction (AGENTS.md).
 	logger.Info("bot started",
 		slog.Int("workers", 4),
 		slog.String("db", cfg.DBDSN))

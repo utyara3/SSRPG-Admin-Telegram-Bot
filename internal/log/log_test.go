@@ -1,12 +1,40 @@
 package log
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestMessageHandlerOnlyForwardsAdminActions(t *testing.T) {
+	var buf bytes.Buffer
+	h := newMessageHandler(&buf, slog.LevelInfo)
+	logger := slog.New(h)
+
+	logger.Info("bot started") // lifecycle messages must not reach the log topic
+	AdminAction(logger, "mute issued", slog.String("logger", "ChatLogger.moderation"))
+
+	got := buf.String()
+	if strings.Contains(got, "bot started") {
+		t.Fatalf("startup log leaked into the log topic: %q", got)
+	}
+	if !strings.Contains(got, "mute issued") {
+		t.Fatalf("admin action was not delivered: %q", got)
+	}
+}
+
+func TestMessageHandlerKeepsFlagFromWithAttrs(t *testing.T) {
+	var buf bytes.Buffer
+	h := newMessageHandler(&buf, slog.LevelInfo)
+	slog.New(h).With(slog.Bool(AdminActionKey, true)).Info("ban issued")
+	if !strings.Contains(buf.String(), "ban issued") {
+		t.Fatalf("admin action via WithAttrs was dropped: %q", buf.String())
+	}
+}
 
 func TestTelegramSinkBatchesAndFlushes(t *testing.T) {
 	s := newTelegramSink(16, 3, time.Hour).WithTarget(-100, 7) // only the size trigger fires
