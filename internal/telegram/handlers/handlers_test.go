@@ -146,6 +146,27 @@ func TestTranslateHandler(t *testing.T) {
 	}
 }
 
+type recordingEvents struct{ events []domain.Event }
+
+func (r *recordingEvents) Append(_ context.Context, e domain.Event) error {
+	r.events = append(r.events, e)
+	return nil
+}
+
+func TestTranslateRecordsEventForStats(t *testing.T) {
+	s := &fakeSender{}
+	events := &recordingEvents{}
+	u := textUpdate("/translate")
+	u.Message.ReplyToMessage = &models.Message{
+		ID: 5, Text: "Ghbdtn", From: &models.User{ID: 2, Username: "friend"},
+	}
+	Translate(s, events)(context.Background(), nil, u)
+	if len(events.events) != 1 || events.events[0].Kind != "translate" ||
+		events.events[0].UserID != 1 {
+		t.Fatalf("events = %+v", events.events)
+	}
+}
+
 func TestTranslateWithoutReplyIsDeleted(t *testing.T) {
 	s := &fakeSender{}
 	Translate(s)(context.Background(), nil, textUpdate("/translate"))

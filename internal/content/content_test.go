@@ -28,6 +28,26 @@ func TestLoadRepositoryFile(t *testing.T) {
 	}
 }
 
+func TestAdminCommandsAreHiddenFromMenuAndHelp(t *testing.T) {
+	c, err := Load("../../configs/content.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := []string{"stats", "refstats", "export", "settings"}
+	for _, name := range hidden {
+		for _, cmd := range c.Commands {
+			if cmd.Name == name {
+				t.Errorf("command %q must not be published in setMyCommands", name)
+			}
+		}
+		for _, line := range c.Texts.HelpLines {
+			if strings.Contains(line, "/"+name) {
+				t.Errorf("command %q must not appear in /help: %q", name, line)
+			}
+		}
+	}
+}
+
 func TestLoadRejectsBotUsernameInCommandNames(t *testing.T) {
 	// A command name must be bare: Telegram clients add the username in the
 	// autocomplete menu themselves, and BotCommand.command forbids '@'.
