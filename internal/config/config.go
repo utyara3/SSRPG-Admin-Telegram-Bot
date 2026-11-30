@@ -48,8 +48,11 @@ type Config struct {
 // environment and validates all values. Required-variable errors are returned
 // as a single aggregated error listing every missing/invalid variable.
 func Load() (*Config, error) {
-	// The old bot silently ignored a missing .env; keep that behaviour.
+	// Keep the old bot's CWD .env behaviour, and also accept the repository's
+	// configs/.env (used by docker-compose). godotenv never overwrites variables
+	// already present in the environment, so explicit env vars still win.
 	_ = godotenv.Load()
+	_ = godotenv.Load("configs/.env")
 
 	cfg := &Config{}
 	if err := env.Parse(cfg); err != nil {
