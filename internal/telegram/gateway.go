@@ -53,6 +53,21 @@ func (g *Gateway) Send(ctx context.Context, m domain.OutMessage) (int, error) {
 	return msg.ID, nil
 }
 
+// Edit replaces the text and inline keyboard of a bot message (rule navigation).
+func (g *Gateway) Edit(ctx context.Context, chatID int64, messageID int, text string, keyboard *domain.InlineKeyboard) error {
+	params := &bot.EditMessageTextParams{
+		ChatID:    chatID,
+		MessageID: messageID,
+		Text:      text,
+		ParseMode: models.ParseModeHTML,
+	}
+	if keyboard != nil {
+		params.ReplyMarkup = toKeyboardMarkup(keyboard)
+	}
+	_, err := g.bot.EditMessageText(ctx, params)
+	return err
+}
+
 // Delete removes a message. "Message not found" is treated as success.
 func (g *Gateway) Delete(ctx context.Context, chatID int64, messageID int) error {
 	_, err := g.bot.DeleteMessage(ctx, &bot.DeleteMessageParams{

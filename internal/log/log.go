@@ -20,6 +20,21 @@ import (
 	"ssrpgtgbot/internal/config"
 )
 
+// AdminActionKey marks a log record as an action performed by an admin through
+// the bot. Only records carrying this flag reach the Telegram log topic;
+// startup, shutdown, migrations and diagnostics go to stdout/file only.
+const AdminActionKey = "admin_action"
+
+// AdminAction logs an admin's moderation action to all sinks, including the
+// Telegram log topic. Use it for mutes, bans, kicks and similar actions only —
+// never for routine lifecycle messages.
+func AdminAction(logger *slog.Logger, msg string, args ...any) {
+	attrs := make([]any, 0, len(args)+1)
+	attrs = append(attrs, args...)
+	attrs = append(attrs, slog.Bool(AdminActionKey, true))
+	logger.Info(msg, attrs...)
+}
+
 // LogSender delivers a batch of log lines to Telegram.
 // The gateway provides the real implementation after bot construction, which
 // breaks the otherwise circular dependency between logging and the Bot API.
@@ -190,10 +205,12 @@ func (h *oldFormatHandler) WithGroup(name string) slog.Handler {
 	return &next
 }
 
-// messageHandler writes only the log message, used by the Telegram sink.
+// messageHandler writes only the log message, used by the Telegram sink. It
+// deliberately drops every record that is not marked as an admin action.
 type messageHandler struct {
 	w     io.Writer
 	level slog.Leveler
+	attrs []slog.Attr
 }
 
 func newMessageHandler(w io.Writer, level slog.Leveler) *messageHandler {
@@ -205,12 +222,40 @@ func (h *messageHandler) Enabled(_ context.Context, l slog.Level) bool {
 }
 
 func (h *messageHandler) Handle(_ context.Context, r slog.Record) error {
+	if !isAdminAction(h.attrs, r) {
+		return nil
+	}
 	_, err := io.WriteString(h.w, r.Message+"\n")
 	return err
 }
 
-func (h *messageHandler) WithAttrs(_ []slog.Attr) slog.Handler { return h }
-func (h *messageHandler) WithGroup(_ string) slog.Handler      { return h }
+func (h *messageHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	next := *h
+	next.attrs = append(append([]slog.Attr(nil), h.attrs...), attrs...)
+	return &next
+}
+
+func (h *messageHandler) WithGroup(_ string) slog.Handler { return h }
+
+func isAdminAction(attrs []slog.Attr, r slog.Record) bool {
+	marked := func(a slog.Attr) bool {
+		return a.Key == AdminActionKey && a.Value.Kind() == slog.KindBool && a.Value.Bool()
+	}
+	for _, a := range attrs {
+		if marked(a) {
+			return true
+		}
+	}
+	found := false
+	r.Attrs(func(a slog.Attr) bool {
+		if marked(a) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
 
 func attrString(groups []string, a slog.Attr) string {
 	if len(groups) == 0 {

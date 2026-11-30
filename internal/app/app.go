@@ -13,9 +13,11 @@ import (
 	"github.com/go-telegram/bot"
 
 	"ssrpgtgbot/internal/config"
+	"ssrpgtgbot/internal/domain/frames"
 	"ssrpgtgbot/internal/log"
 	"ssrpgtgbot/internal/storage"
 	"ssrpgtgbot/internal/telegram"
+	"ssrpgtgbot/internal/telegram/handlers"
 	"ssrpgtgbot/internal/telegram/middleware"
 )
 
@@ -60,17 +62,26 @@ func Run() error {
 	gateway := telegram.NewGateway(b, logger.With(slog.String("logger", "ChatLogger.gateway")))
 	logSink.SetSender(gateway.SendLog)
 
+	// Album captions for /frames arrive in different workers; the buffer
+	// stitches them together with a debounce and a bounded lifetime.
+	framesBuffer := frames.NewAlbumBuffer(750*time.Millisecond, time.Minute,
+		handlers.FramesAlbumReady(gateway))
+
 	if err := telegram.Register(ctx, b, telegram.Deps{
-		Config: cfg,
-		Logger: logger,
-		Sender: gateway,
-		Health: store,
+		Config:       cfg,
+		Logger:       logger,
+		Sender:       gateway,
+		Health:       store,
+		FramesBuffer: framesBuffer,
 	}); err != nil {
+		framesBuffer.Close()
 		_ = store.Close()
 		_ = logSink.FlushAndClose()
 		return fmt.Errorf("app: register commands: %w", err)
 	}
 
+	// Lifecycle logs deliberately stay in stdout/file. The Telegram log topic
+	// only receives records explicitly sent via log.AdminAction (AGENTS.md).
 	logger.Info("bot started",
 		slog.Int("workers", 4),
 		slog.String("db", cfg.DBDSN))
@@ -101,7 +112,8 @@ func Run() error {
 	<-stopped
 	logger.Info("polling stopped")
 
-	// Step 4: only now is it safe to close the database.
+	// Step 4: flush buffered albums, then only now is it safe to close the DB.
+	framesBuffer.Close()
 	if err := store.Close(); err != nil {
 		logger.Error("storage close failed", slog.Any("err", err))
 	}
