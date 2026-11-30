@@ -96,7 +96,8 @@ func TestStatsRefStatsGroupsByLocalDay(t *testing.T) {
 	ctx := context.Background()
 	_, stats, now := statsFixture(t)
 
-	r, err := stats.RefStats(ctx, now.Add(-24*time.Hour), time.UTC, 7)
+	start := time.Date(now.Year(), now.Month(), now.Day()-6, 0, 0, 0, 0, time.UTC)
+	r, err := stats.RefStats(ctx, start, time.UTC, 7)
 	if err != nil {
 		t.Fatal(err)
 	}

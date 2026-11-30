@@ -123,6 +123,11 @@ func (a *Admin) Export(ctx context.Context, r domain.AdminRequest) {
 		a.reply(ctx, r, a.texts.AdminExportFail())
 		return
 	}
+	if a.docs == nil {
+		a.logger(ctx).Error("admin: document sender is not configured")
+		a.reply(ctx, r, a.texts.AdminExportFail())
+		return
+	}
 	now := a.clock.Now()
 	filename := "ssrpgtgbot-" + now.UTC().Format("20060102-150405") + ".json"
 	if _, err := a.docs.SendDocument(ctx, r.ChatID, r.ThreadID, filename,

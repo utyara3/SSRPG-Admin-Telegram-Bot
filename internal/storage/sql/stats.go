@@ -122,9 +122,12 @@ func (r *StatsRepo) RefStats(ctx context.Context, since time.Time, loc *time.Loc
 	}
 	cutoff := ts(since)
 	dayIndex := make(map[string]int, days)
-	today := time.Now().In(loc)
-	for i := days - 1; i >= 0; i-- {
-		day := today.AddDate(0, 0, -i).Format(dayLayout)
+	// The use-case passes the start of the first local day; derive all days
+	// from it rather than from the wall clock so a fake clock stays consistent.
+	first := since.In(loc)
+	first = time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, loc)
+	for i := 0; i < days; i++ {
+		day := first.AddDate(0, 0, i).Format(dayLayout)
 		dayIndex[day] = len(out.Days)
 		out.Days = append(out.Days, domain.RefDay{Day: day})
 	}
