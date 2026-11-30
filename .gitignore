@@ -1,0 +1,16 @@
+# Local secrets and environment
+configs/.env
+.env
+
+# Runtime data
+data/
+logs/
+bin/
+
+# Nix / direnv generated caches (keep .envrc, flake.nix and flake.lock tracked)
+.direnv/
+
+# Go build/test artifacts
+*.test
+*.out
+coverage.txt
