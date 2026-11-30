@@ -34,6 +34,7 @@ type Repositories struct {
 	Events     *storagesql.EventRepo
 	Settings   *storagesql.SettingsRepo
 	Updates    *storagesql.UpdatesRepo
+	Stats      *storagesql.StatsRepo
 }
 
 func newRepositories(q Querier) Repositories {
@@ -44,6 +45,7 @@ func newRepositories(q Querier) Repositories {
 		Events:     storagesql.NewEventRepo(q),
 		Settings:   storagesql.NewSettingsRepo(q),
 		Updates:    storagesql.NewUpdatesRepo(q),
+		Stats:      storagesql.NewStatsRepo(q),
 	}
 }
 

@@ -18,6 +18,7 @@ type User struct {
 
 // ModAction is an append-only audit record for a moderation action.
 type ModAction struct {
+	ID          int64 `json:"id"`
 	ChatID      int64
 	UserID      int64
 	ActorID     int64
@@ -117,6 +118,7 @@ type RefPost struct {
 
 // Event is an audit record about something that happened to an update.
 type Event struct {
+	ID        int64 `json:"id"`
 	ChatID    int64
 	ThreadID  int // 0 = no thread
 	UserID    int64

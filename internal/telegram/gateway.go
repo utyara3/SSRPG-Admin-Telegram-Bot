@@ -3,6 +3,7 @@
 package telegram
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -50,6 +51,26 @@ func (g *Gateway) Send(ctx context.Context, m domain.OutMessage) (int, error) {
 	}
 
 	msg, err := g.bot.SendMessage(ctx, params)
+	if err != nil {
+		return 0, err
+	}
+	return msg.ID, nil
+}
+
+// SendDocument uploads a generated file as a Telegram document. It backs the
+// admin-only /export command; the bytes are built in memory by the service.
+func (g *Gateway) SendDocument(ctx context.Context, chatID int64, threadID int,
+	filename, caption string, data []byte) (int, error) {
+	msg, err := g.bot.SendDocument(ctx, &bot.SendDocumentParams{
+		ChatID:          chatID,
+		MessageThreadID: threadID,
+		Document: &models.InputFileUpload{
+			Filename: filename,
+			Data:     bytes.NewReader(data),
+		},
+		Caption:   caption,
+		ParseMode: models.ParseModeHTML,
+	})
 	if err != nil {
 		return 0, err
 	}

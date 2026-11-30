@@ -17,6 +17,7 @@ import (
 	"ssrpgtgbot/internal/content"
 	"ssrpgtgbot/internal/domain/frames"
 	"ssrpgtgbot/internal/log"
+	"ssrpgtgbot/internal/metrics"
 	"ssrpgtgbot/internal/service"
 	"ssrpgtgbot/internal/storage"
 	"ssrpgtgbot/internal/telegram"
@@ -61,6 +62,14 @@ func Run() error {
 		logger.Info("expired mutes swept", slog.Int64("count", expired))
 	}
 
+	// Shared services used by use-cases, middleware and admin commands.
+	clock := service.NewRealClock()
+	eventStore := storage.NewEventStore(store)
+	settingsStore := storage.NewSettingsStore(store)
+	statsStore := storage.NewStatsStore(store)
+	features := service.NewFeatures(settingsStore, cfg.FeatureWelcome, cfg.FeatureRefFilter)
+	collector := metrics.New()
+
 	// The default handler needs the automoderation service, which in turn needs
 	// the gateway (and therefore the bot). Wire it through a deferred closure
 	// that is filled in right after construction, before polling starts.
@@ -71,7 +80,8 @@ func Run() error {
 			middleware.Recover(logger),
 			middleware.Slog(logger),
 			middleware.Idempotency(store.Write().Updates, logger),
-			middleware.CommandLog(logger, cfg.IsAdmin),
+			middleware.CommandEvents(eventStore, logger),
+			middleware.CommandLog(logger, cfg.IsAdmin, collector),
 		),
 		bot.WithDefaultHandler(func(ctx context.Context, botInstance *bot.Bot, u *models.Update) {
 			if autoDefault != nil {
@@ -87,6 +97,13 @@ func Run() error {
 		_ = logSink.FlushAndClose()
 		return fmt.Errorf("app: bot: %w", err)
 	}
+	if cfg.MetricsEnabled {
+		if err := collector.Start(cfg.MetricsAddr, statsStore, logger); err != nil {
+			_ = store.Close()
+			_ = logSink.FlushAndClose()
+			return err
+		}
+	}
 
 	gateway := telegram.NewGateway(b, logger.With(slog.String("logger", "ChatLogger.gateway")))
 	logSink.SetSender(gateway.SendLog)
@@ -97,19 +114,21 @@ func Run() error {
 	framesBuffer := frames.NewAlbumBuffer(750*time.Millisecond, time.Minute,
 		handlers.FramesAlbumReady(gateway, texts))
 
-	moderation := service.NewModeration(modStore, gateway, service.NewRealClock(), texts,
+	moderation := service.NewModeration(modStore, gateway, clock, texts,
 		cfg.Location(), cfg.IsAdmin)
 
-	clock := service.NewRealClock()
+	admin := service.NewAdmin(statsStore, features, gateway, gateway, texts,
+		clock, cfg.Location(), cfg.IsAdmin)
+
 	automodation := service.NewAutomoderation(
-		storage.NewUserStore(store), storage.NewEventStore(store), storage.NewRefStore(store),
+		storage.NewUserStore(store), eventStore, storage.NewRefStore(store),
 		gateway, clock, texts, cfg.RefCode(), cfg.Location(),
 		cfg.RefTextPerDay, cfg.RefPhotoPerDay, cfg.RefDedupEnabled,
 		time.Duration(cfg.RefDedupWindowHrs)*time.Hour,
 		keyboard.Welcome(contentData))
 	autoDefault = telegram.DefaultHandler(logger,
-		handlers.NewMembers(gateway, automodation, cfg),
-		handlers.RefFilter(automodation, cfg))
+		handlers.NewMembers(gateway, automodation, cfg, features),
+		handlers.RefFilter(automodation, cfg, features))
 
 	if err := telegram.Register(ctx, b, telegram.Deps{
 		Config:       cfg,
@@ -119,7 +138,11 @@ func Run() error {
 		Health:       store,
 		FramesBuffer: framesBuffer,
 		Moderation:   moderation,
+		Admin:        admin,
+		Features:     features,
+		Events:       eventStore,
 	}); err != nil {
+		_ = collector.Close()
 		framesBuffer.Close()
 		_ = store.Close()
 		_ = logSink.FlushAndClose()
@@ -157,7 +180,11 @@ func Run() error {
 	<-stopped
 	logger.Info("polling stopped")
 
-	// Step 3: flush buffered albums, then only now is it safe to close the DB.
+	// Step 3: stop metrics scrapes before closing their DB pool, flush albums,
+	// then only now is it safe to close the DB.
+	if err := collector.Close(); err != nil {
+		logger.Warn("metrics shutdown failed", slog.Any("err", err))
+	}
 	framesBuffer.Close()
 	if err := store.Close(); err != nil {
 		logger.Error("storage close failed", slog.Any("err", err))

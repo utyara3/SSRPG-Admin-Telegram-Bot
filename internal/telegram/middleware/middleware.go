@@ -7,11 +7,15 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"ssrpgtgbot/internal/domain"
 	"ssrpgtgbot/internal/logctx"
+	"ssrpgtgbot/internal/metrics"
+	"ssrpgtgbot/internal/service"
 	storagesql "ssrpgtgbot/internal/storage/sql"
 )
 
@@ -52,16 +56,26 @@ func Slog(base *slog.Logger) bot.Middleware {
 // arguments. It runs after idempotency so redelivered updates are not counted
 // twice. These records are diagnostics only — they never reach the Telegram
 // log topic (no admin_action flag).
-func CommandLog(base *slog.Logger, isAdmin func(int64) bool) bot.Middleware {
+func CommandLog(base *slog.Logger, isAdmin func(int64) bool, m ...*metrics.Metrics) bot.Middleware {
 	return func(next bot.HandlerFunc) bot.HandlerFunc {
 		return func(ctx context.Context, b *bot.Bot, u *models.Update) {
 			logger := logctx.From(ctx)
 			if logger == slog.Default() && base != nil {
 				logger = base
 			}
+			for _, collector := range m {
+				if collector != nil {
+					collector.ObserveUpdate()
+				}
+			}
 			switch {
 			case u.Message != nil:
 				if name, args, ok := commandOf(u.Message.Text, u.Message.Caption); ok {
+					for _, collector := range m {
+						if collector != nil {
+							collector.ObserveCommand(name)
+						}
+					}
 					attrs := []any{
 						slog.String("command", name),
 						slog.String("args", args),
@@ -93,6 +107,33 @@ func CommandLog(base *slog.Logger, isAdmin func(int64) bool) bot.Middleware {
 						slog.Int("message_id", msg.ID))
 				}
 				logger.Info("callback received", attrs...)
+			}
+			next(ctx, b, u)
+		}
+	}
+}
+
+// CommandEvents persists one event per command so /stats and /metrics have
+// real command counters. It runs after idempotency: redelivered updates must
+// not inflate the numbers. Storage failures are logged, never surfaced to the
+// user and never sent to the Telegram log topic.
+func CommandEvents(events service.Events, logger *slog.Logger) bot.Middleware {
+	return func(next bot.HandlerFunc) bot.HandlerFunc {
+		return func(ctx context.Context, b *bot.Bot, u *models.Update) {
+			if events != nil && u.Message != nil {
+				if name, _, ok := commandOf(u.Message.Text, u.Message.Caption); ok {
+					e := domain.Event{
+						ChatID: u.Message.Chat.ID, ThreadID: u.Message.MessageThreadID,
+						MessageID: u.Message.ID, Kind: "command", Name: name,
+						CreatedAt: time.Now(),
+					}
+					if u.Message.From != nil {
+						e.UserID = u.Message.From.ID
+					}
+					if err := events.Append(ctx, e); err != nil && logger != nil {
+						logger.Error("command event append failed", slog.Any("err", err))
+					}
+				}
 			}
 			next(ctx, b, u)
 		}
