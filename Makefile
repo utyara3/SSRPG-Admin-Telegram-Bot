@@ -1,7 +1,7 @@
 GO ?= go
 BINARY := bin/bot
 
-.PHONY: all build run fmt vet test lint clean docker-build
+.PHONY: all build run fmt vet test lint clean backup ci docker-build
 
 all: fmt vet build
 
@@ -24,8 +24,11 @@ test:
 lint:
 	golangci-lint run ./...
 
-clean:
-	rm -rf bin
+backup:
+	@mkdir -p backups
+	$(GO) run ./cmd/backup -out backups/bot-$$(date -u +%Y%m%d-%H%M%S).db
+
+ci: fmt vet test build
 
 docker-build:
 	docker build -f deployments/Dockerfile -t ssrpgtgbot:latest .
