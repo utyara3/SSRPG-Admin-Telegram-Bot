@@ -19,8 +19,12 @@ type Texts struct {
 
 func NewTexts(c *content.Content) *Texts { return &Texts{c: c} }
 
-// RulesLink is the answer to /rules.
-func (t *Texts) RulesLink() string { return t.c.Texts.RulesLink }
+// RulesLink is the answer to /rules: the caption from content.yml wrapping the
+// actual rules URL. Like /manual and /lb it must be a clickable link; there is
+// still no inline keyboard.
+func (t *Texts) RulesLink() string {
+	return fmt.Sprintf("<a href='%s'>%s</a>", t.c.Links.Rules, t.c.Texts.RulesLink)
+}
 
 // Rule returns the rule body by key (e.g. "1.1").
 func (t *Texts) Rule(key string) (string, bool) { return t.c.Rule(key) }
