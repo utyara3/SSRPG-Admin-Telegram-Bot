@@ -13,6 +13,7 @@ RUN apk add --no-cache ca-certificates tzdata \
     && mkdir -p /app/data /app/logs && chown -R bot:bot /app
 WORKDIR /app
 COPY --from=builder /out/bot ./bot
+COPY configs/content.yml ./configs/content.yml
 USER bot
 VOLUME ["/app/data", "/app/logs"]
 ENTRYPOINT ["/app/bot"]

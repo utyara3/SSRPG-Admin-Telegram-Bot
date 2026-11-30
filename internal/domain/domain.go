@@ -29,6 +29,17 @@ type ModAction struct {
 	CreatedAt   time.Time
 }
 
+// ModRequest is the transport-agnostic input for a moderation command.
+type ModRequest struct {
+	ChatID      int64
+	ThreadID    int
+	Actor       User
+	Target      User
+	MessageID   int
+	DurationRaw string // only the second word of /mute; empty = forever
+	Reason      string
+}
+
 // Mute is the current moderation state for a user in a chat.
 type Mute struct {
 	ChatID    int64

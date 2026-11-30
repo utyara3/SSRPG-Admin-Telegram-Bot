@@ -8,6 +8,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"ssrpgtgbot/internal/content"
 	"ssrpgtgbot/internal/domain"
 	"ssrpgtgbot/internal/logctx"
 	"ssrpgtgbot/internal/service"
@@ -15,23 +16,23 @@ import (
 )
 
 // Rules answers /rules with the link and the rules keyboard.
-func Rules(sender service.Sender) bot.HandlerFunc {
+func Rules(sender service.Sender, texts *service.Texts, c *content.Content) bot.HandlerFunc {
 	return func(ctx context.Context, _ *bot.Bot, u *models.Update) {
-		reply(ctx, sender, messageOf(u), service.RulesLinkText, keyboard.Rules())
+		reply(ctx, sender, messageOf(u), texts.RulesLink(), keyboard.Rules(c))
 	}
 }
 
 // RuleCallback handles callback_data="rule:<key>" by editing the message in place.
-func RuleCallback(sender service.Sender) bot.HandlerFunc {
+func RuleCallback(sender service.Sender, texts *service.Texts, c *content.Content) bot.HandlerFunc {
 	return func(ctx context.Context, _ *bot.Bot, u *models.Update) {
 		cq := u.CallbackQuery
 		if cq == nil {
 			return
 		}
 		key := strings.TrimPrefix(cq.Data, "rule:")
-		text, ok := service.RuleText(key)
+		text, ok := texts.Rule(key)
 		if !ok {
-			_ = sender.AnswerCallback(ctx, cq.ID, "Правило не найдено")
+			_ = sender.AnswerCallback(ctx, cq.ID, texts.RuleNotFound())
 			return
 		}
 		msg := callbackMessage(cq)
@@ -39,7 +40,7 @@ func RuleCallback(sender service.Sender) bot.HandlerFunc {
 			_ = sender.AnswerCallback(ctx, cq.ID, "")
 			return
 		}
-		if err := sender.Edit(ctx, msg.Chat.ID, msg.ID, text, keyboard.RuleNav()); err != nil {
+		if err := sender.Edit(ctx, msg.Chat.ID, msg.ID, text, keyboard.RuleNav(c)); err != nil {
 			logctx.From(ctx).Error("rule callback: edit failed", slog.Any("err", err))
 		}
 		_ = sender.AnswerCallback(ctx, cq.ID, "")
@@ -47,7 +48,7 @@ func RuleCallback(sender service.Sender) bot.HandlerFunc {
 }
 
 // RulesListCallback returns to the "Ссылка на правила" message.
-func RulesListCallback(sender service.Sender) bot.HandlerFunc {
+func RulesListCallback(sender service.Sender, texts *service.Texts, c *content.Content) bot.HandlerFunc {
 	return func(ctx context.Context, _ *bot.Bot, u *models.Update) {
 		cq := u.CallbackQuery
 		if cq == nil {
@@ -57,7 +58,7 @@ func RulesListCallback(sender service.Sender) bot.HandlerFunc {
 		if msg == nil {
 			return
 		}
-		if err := sender.Edit(ctx, msg.Chat.ID, msg.ID, service.RulesLinkText, keyboard.Rules()); err != nil {
+		if err := sender.Edit(ctx, msg.Chat.ID, msg.ID, texts.RulesLink(), keyboard.Rules(c)); err != nil {
 			logctx.From(ctx).Error("rules list callback: edit failed", slog.Any("err", err))
 		}
 		_ = sender.AnswerCallback(ctx, cq.ID, "")
@@ -65,16 +66,16 @@ func RulesListCallback(sender service.Sender) bot.HandlerFunc {
 }
 
 // Start handles /start and the deep link /start rule_<key>.
-func Start(sender service.Sender) bot.HandlerFunc {
+func Start(sender service.Sender, texts *service.Texts, c *content.Content) bot.HandlerFunc {
 	return func(ctx context.Context, _ *bot.Bot, u *models.Update) {
 		msg := messageOf(u)
 		if msg == nil {
 			return
 		}
-		text, isRule := service.StartText(commandArg(msg.Text))
+		text, isRule := texts.Start(commandArg(msg.Text))
 		var kb *domain.InlineKeyboard
 		if isRule {
-			kb = keyboard.RuleNav()
+			kb = keyboard.RuleNav(c)
 		}
 		reply(ctx, sender, msg, text, kb)
 	}

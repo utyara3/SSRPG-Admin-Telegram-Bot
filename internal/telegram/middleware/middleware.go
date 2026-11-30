@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"runtime/debug"
+	"strings"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -13,6 +14,9 @@ import (
 	"ssrpgtgbot/internal/logctx"
 	storagesql "ssrpgtgbot/internal/storage/sql"
 )
+
+// maxLoggedArgs bounds accidentally large command arguments in logs.
+const maxLoggedArgs = 200
 
 // Recover isolates a panicking handler so one bad update cannot kill a worker.
 func Recover(logger *slog.Logger) bot.Middleware {
@@ -42,6 +46,92 @@ func Slog(base *slog.Logger) bot.Middleware {
 			next(ctx, b, u)
 		}
 	}
+}
+
+// CommandLog records every command and callback with the actor, chat and
+// arguments. It runs after idempotency so redelivered updates are not counted
+// twice. These records are diagnostics only — they never reach the Telegram
+// log topic (no admin_action flag).
+func CommandLog(base *slog.Logger, isAdmin func(int64) bool) bot.Middleware {
+	return func(next bot.HandlerFunc) bot.HandlerFunc {
+		return func(ctx context.Context, b *bot.Bot, u *models.Update) {
+			logger := logctx.From(ctx)
+			if logger == slog.Default() && base != nil {
+				logger = base
+			}
+			switch {
+			case u.Message != nil:
+				if name, args, ok := commandOf(u.Message.Text, u.Message.Caption); ok {
+					attrs := []any{
+						slog.String("command", name),
+						slog.String("args", args),
+						slog.Int64("chat_id", u.Message.Chat.ID),
+						slog.Int("thread_id", u.Message.MessageThreadID),
+						slog.Int("message_id", u.Message.ID),
+					}
+					if u.Message.From != nil {
+						attrs = append(attrs,
+							slog.Int64("user_id", u.Message.From.ID),
+							slog.String("username", u.Message.From.Username),
+							slog.String("name", strings.TrimSpace(u.Message.From.FirstName+" "+u.Message.From.LastName)),
+							slog.Bool("is_admin", isAdmin != nil && isAdmin(u.Message.From.ID)),
+						)
+					}
+					logger.Info("command received", attrs...)
+				}
+			case u.CallbackQuery != nil:
+				cq := u.CallbackQuery
+				attrs := []any{
+					slog.String("callback_data", cq.Data),
+					slog.Int64("user_id", cq.From.ID),
+					slog.String("username", cq.From.Username),
+					slog.Bool("is_admin", isAdmin != nil && isAdmin(cq.From.ID)),
+				}
+				if msg := callbackMessageOf(cq); msg != nil {
+					attrs = append(attrs,
+						slog.Int64("chat_id", msg.Chat.ID),
+						slog.Int("message_id", msg.ID))
+				}
+				logger.Info("callback received", attrs...)
+			}
+			next(ctx, b, u)
+		}
+	}
+}
+
+// commandOf extracts the bare command name (without the optional @bot suffix)
+// and its arguments. Cyrillic aliases have no bot_command entity, so parsing
+// the raw text covers both ASCII and RU commands.
+func commandOf(text, caption string) (name, args string, ok bool) {
+	line := strings.TrimSpace(text)
+	if line == "" {
+		line = strings.TrimSpace(caption)
+	}
+	if !strings.HasPrefix(line, "/") {
+		return "", "", false
+	}
+	fields := strings.Fields(line)
+	name = strings.TrimPrefix(fields[0], "/")
+	if i := strings.IndexByte(name, '@'); i >= 0 {
+		name = name[:i] // Telegram clients may append @botusername; log the bare name.
+	}
+	if name == "" {
+		return "", "", false
+	}
+	if len(fields) > 1 {
+		args = strings.Join(fields[1:], " ")
+		if runes := []rune(args); len(runes) > maxLoggedArgs {
+			args = string(runes[:maxLoggedArgs]) + "…"
+		}
+	}
+	return name, args, true
+}
+
+func callbackMessageOf(cq *models.CallbackQuery) *models.Message {
+	if cq == nil || cq.Message.Message == nil {
+		return nil
+	}
+	return cq.Message.Message
 }
 
 // Idempotency skips updates that were already processed (e.g. redelivered
@@ -84,13 +174,18 @@ func UpdateAttrs(u *models.Update) []any {
 			slog.Int("thread_id", msg.MessageThreadID),
 		)
 		if msg.From != nil {
-			attrs = append(attrs, slog.Int64("user_id", msg.From.ID))
+			attrs = append(attrs,
+				slog.Int64("user_id", msg.From.ID),
+				slog.String("username", msg.From.Username),
+				slog.String("name", strings.TrimSpace(msg.From.FirstName+" "+msg.From.LastName)),
+			)
 		}
 	}
 	if u.CallbackQuery != nil {
 		attrs = append(attrs,
 			slog.String("callback_id", u.CallbackQuery.ID),
 			slog.Int64("user_id", u.CallbackQuery.From.ID),
+			slog.String("username", u.CallbackQuery.From.Username),
 		)
 	}
 	return attrs

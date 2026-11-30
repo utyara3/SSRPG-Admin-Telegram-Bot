@@ -6,7 +6,7 @@
 
 ## Что умеет
 
-**Реализовано (этапы 1–2):**
+**Реализовано (этапы 1–3):**
 
 | Команда | Ответ |
 |---|---|
@@ -17,18 +17,32 @@
 | `/manual` (`/мануал`) | ссылка на мануал Stonescript |
 | `/dysan` (`/дися`) | ссылки на гайд и видео прохождения |
 | `/lb` (`/лб`) | ссылка на лидерборд |
-| `/frames [текст]` (`/кадры`) | `минуты*1800 + секунды*30 + кадры`; понимает `m/м`, `s/с`, `f/к`, reply и альбомы (все фото склеиваются с debounce) |
+| `/frames [текст]` (`/кадры`) | дни/часы/минуты/секунды/кадры → кадры (`d/д`, `h/ч`, `m/м`, `s/с`, `f/к`); reply и альбомы склеиваются с debounce |
+| `/mute [время] [причина]` (`/мут`) | мут ответом на сообщение нарушителя; `1d2h30m`, невалидное значение = навсегда |
+| `/unmute` (`/размут`) | снятие мута ответом на сообщение |
+| `/mutes` (`/муты`) | список активных мутов |
 | `/help` | список команд |
 
-**Запланировано:** `/mute`/`/unmute`/`/mutes` с аудитом (этап 3), translate/welcome/реф-квота (этап 4), `/stats`, `/refstats`, `/export`, `/settings`, метрики (этап 5), финальные тесты и CI (этап 6).
+**Запланировано:** translate/welcome/реф-квота (этап 4), `/stats`, `/refstats`, `/export`, `/settings`, метрики (этап 5), финальные тесты и CI (этап 6).
 
-Команды — только со слеша `/`; старые точки `.` не работают. RU-алиасы регистрируются отдельно (Telegram не помечает кириллические команды как `bot_command`), в `setMyCommands` публикуются только ASCII-имена.
+Команды — только со слеша `/`; старые точки `.` не работают. RU-алиасы регистрируются отдельно (Telegram не помечает кириллические команды как `bot_command`), в `setMyCommands` публикуются только ASCII-имена. Хендлеры принимают обе формы — `/rules` и `/rules@Bot` — но в `setMyCommands` имена всегда чистые: Telegram запрещает `@` в имени команды, а клиент сам дописывает `@Bot` в автодополнении в группах. **Серверной настройки убрать этот суффикс нет** — это поведение клиента Telegram.
+
+## Редактируемые данные (YAML)
+
+Все тексты, ссылки, правила, подписи кнопок, описания команд в меню и тексты модерации лежат в [`configs/content.yml`](configs/content.yml) — это обычный публичный файл без секретов. Править можно без пересборки: достаточно перезапуска бота.
+
+- Структура: `links`, `rules` (массив `{key, text}`, порядок = порядок кнопок), `aac` (block scalar `|-`, отступы важны), `texts`, `keyboard`, `commands` (имена и описания для `setMyCommands`), `moderation`, `welcome`, `ref` (последние два — заготовка для этапа 4).
+- Путь задаётся `CONTENT_FILE` (по умолчанию `configs/content.yml`). Если файла нет по указанному пути, бот пробует `./content.yml` в CWD. Отсутствующий файл — ошибка старта.
+- Валидация при старте: обязательные ссылки/тексты, уникальные ключи правил, уникальные ASCII-имена команд без `@`. Ошибка содержит все проблемы сразу.
+- Секреты по-прежнему только в `configs/.env` (не коммитится).
 
 ## Логи
 
-- Уровень `INFO`. Три выхода: JSON в stdout, текстовый файл `logs/bot.log` с ротацией 10 МБ × 5 копий в старом формате `[время] - [ChatLogger.<модуль>] - [INFO] - сообщение`, и Telegram.
-- **В лог-топик (`CHAT_ID`/`LOG_THREAD_ID`) уходит только то, что админ сделал через бота** (мут/бан/кик и т.п.). Такие записи помечаются `admin_action=true` через `log.AdminAction(...)`. Старт, стоп, ошибки polling'а, миграции и прочая диагностика идут только в stdout/файл.
+- Уровень `INFO`. Три выхода: JSON в stdout, текстовый файл `logs/bot.log` с ротацией 10 МБ × 5 копий в старом формате `[время] - [ChatLogger.<модуль>] - [УРОВЕНЬ] - сообщение`, и Telegram.
+- Подробные диагностические записи: каждая команда логируется как `command received` с полями `command` (без `@Bot`), `args`, `user_id`, `username`, `name`, `is_admin`, `chat_id`, `thread_id`, `message_id`; каждый callback — `callback received` с `callback_data` и теми же контекстными полями. Имя/логин пользователя и чат видны и в обычных сообщениях (`UpdateAttrs`). Записи идут только в stdout/файл.
+- **В лог-топик (`CHAT_ID`/`LOG_THREAD_ID`) уходит только то, что админ сделал через бота** (мут/анмут и т.п.). Такие записи помечаются `admin_action=true` через `log.AdminAction(...)`; их текст содержит HTML-упоминания, поэтому отправляется с HTML parse mode (при ошибке парсинга — fallback в plain text). Старт, стоп, ошибки polling'а, команды, миграции и прочая диагностика в топик не попадают.
 - Telegram-синк асинхронный: буфер 256 строк, батч до 5 сообщений / 2 с, не более 1 сообщения в секунду; при переполнении строка остаётся только в файле.
+- `too many requests` в старых логах приходил от вызова Bot API метода `close` на каждом стопе: по спецификации Telegram он возвращает 429 с `retry_after` до 600 с в первые 10 минут после запуска. Метод нужен только при переносе бота между локальными серверами; при polling он больше не вызывается — остановка делается отменой контекста.
 
 ## Запуск
 
@@ -47,7 +61,7 @@ make fmt vet test     # gofmt, go vet, go test -race ./...
 make docker-build     # образ ssrpgtgbot:latest
 ```
 
-Docker Compose: `docker compose -f deployments/docker-compose.yml up -d --build`. В контейнере не-root пользователь, тома `data/` (БД) и `logs/`.
+Docker Compose: `docker compose -f deployments/docker-compose.yml up -d --build`. В контейнере не-root пользователь, тома `data/` (БД) и `logs/`; `configs/content.yml` копируется в образ.
 
 ### Конфигурация
 
@@ -61,7 +75,7 @@ Docker Compose: `docker compose -f deployments/docker-compose.yml up -d --build`
 | `CHAT_ID` | основной чат |
 | `LOG_THREAD_ID`, `PLATEAU_THREAD_ID`, `REF_THREAD_ID` | ID топиков |
 
-Необязательные с дефолтами: `DB_DSN=file:data/bot.db`, `LOG_LEVEL=info`, `LOG_FILE=logs/bot.log`, `TZ=Europe/Moscow`, `REF_CODE_PATTERN=[A-Za-z0-9]{4}`, `REF_TEXT_PER_DAY=1`, `REF_PHOTO_PER_DAY=1`, `REF_DEDUP_ENABLED=false`, `REF_DEDUP_WINDOW_HOURS=24`, `FEATURE_WELCOME=true`, `FEATURE_REF_FILTER=true`, `METRICS_ADDR=:9090`.
+Необязательные с дефолтами: `DB_DSN=file:data/bot.db`, `CONTENT_FILE=configs/content.yml`, `LOG_LEVEL=info`, `LOG_FILE=logs/bot.log`, `TZ=Europe/Moscow`, `REF_CODE_PATTERN=[A-Za-z0-9]{4}`, `REF_TEXT_PER_DAY=1`, `REF_PHOTO_PER_DAY=1`, `REF_DEDUP_ENABLED=false`, `REF_DEDUP_WINDOW_HOURS=24`, `FEATURE_WELCOME=true`, `FEATURE_REF_FILTER=true`, `METRICS_ADDR=:9090`.
 
 `configs/.env` содержит реальные секреты и **не коммитится** (см. `.gitignore`). `BOT_ID` больше не нужен — ID берётся через `GetMe`.
 
@@ -71,17 +85,21 @@ Docker Compose: `docker compose -f deployments/docker-compose.yml up -d --build`
 cmd/bot/main.go                 app.Run()
 internal/app/                   DI и lifecycle; shutdown по строгому порядку PLAN.md §11
 internal/config/                env + дефолты + валидация
-internal/content/               RULES, AAC, ссылки (дословно из старого messages.py)
-internal/domain/                User, ModAction, RefPost, Event, OutMessage
+internal/content/               загрузка YAML (configs/content.yml) + валидация
+internal/domain/                User, ModAction, Mute, RefPost, Event, OutMessage
 internal/domain/frames/         подсчёт кадров + потокобезопасный AlbumBuffer
+internal/domain/mute/           парсер длительности мута (d/h/m, д/ч/м)
+internal/keyedlock/             пер-ключевые мьютексы со счётчиком ссылок
+internal/render/                HTML-экранирование и упоминания пользователей
 internal/service/               интерфейсы и чистые use-cases (без Telegram/SQL)
-internal/storage/               writeDB/readDB, PRAGMA через DSN, goose-миграции
+internal/storage/               writeDB/readDB, PRAGMA через DSN, goose-миграции, атомарные модерационные операции
 internal/storage/sql/           репозитории поверх Querier (*sql.DB / *sql.Tx)
 internal/telegram/              gateway (Sender), router, handlers, middleware, keyboard
 internal/log/                   slog: stdout + файл + TelegramSink с admin_action-фильтром
+configs/content.yml             редактируемые тексты, ссылки, правила и описания команд
 ```
 
-Ключевые решения: `modernc.org/sqlite` (pure Go), PRAGMA (`WAL`, `busy_timeout`, `synchronous`, `foreign_keys`) задаются в DSN и применяются к каждому соединению; один писатель (`MaxOpenConns(1)`, `_txlock=immediate`) и до 4 читателей; все изменения состояния — в `InTx`. Апдейты идемпотентны по `update_id` (`processed_updates`), паника в хендлере изолирована middleware. При `SIGINT`/`SIGTERM`: отмена polling → `b.Close` со свежим контекстом → ожидание воркеров → закрытие буфера альбомов и БД → флаш лог-синка.
+Ключевые решения: `modernc.org/sqlite` (pure Go), PRAGMA (`WAL`, `busy_timeout`, `synchronous`, `foreign_keys`) задаются в DSN и применяются к каждому соединению; один писатель (`MaxOpenConns(1)`, `_txlock=immediate`) и до 4 читателей; все изменения состояния — в `InTx`. Апдейты идемпотентны по `update_id` (`processed_updates`), паника в хендлере изолирована middleware. При `SIGINT`/`SIGTERM`: отмена polling → ожидание воркеров → закрытие буфера альбомов и БД → флаш лог-синка; Bot API метод `close` не вызывается (см. «Логи»).
 
 ## Рабочий процесс
 

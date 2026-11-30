@@ -20,6 +20,10 @@ func TestCount(t *testing.T) {
 		{"10m", 10 * 60 * 30},
 		{"5s", 150},
 		{"7f", 7},
+		{"1d", 24 * 60 * 30},
+		{"2h", 2 * 60 * 30},
+		{"1д 2ч 3м 4с 5к", 24*60*30 + 2*60*30 + 3*60*30 + 4*30 + 5},
+		{"1D 2H 3M 4S 5F", 24*60*30 + 2*60*30 + 3*60*30 + 4*30 + 5},
 	} {
 		if got := Count(tc.text); got != tc.want {
 			t.Errorf("Count(%q) = %d, want %d", tc.text, got, tc.want)

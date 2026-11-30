@@ -100,6 +100,34 @@ func (g *Gateway) Restrict(ctx context.Context, chatID, userID int64, until time
 	return err
 }
 
+// LiftRestrictions restores all permissions (used by /unmute). Telegram
+// requires an explicit restrictChatMember call with every can_* = true.
+func (g *Gateway) LiftRestrictions(ctx context.Context, chatID, userID int64) error {
+	_, err := g.bot.RestrictChatMember(ctx, &bot.RestrictChatMemberParams{
+		ChatID: chatID,
+		UserID: userID,
+		Permissions: &models.ChatPermissions{
+			CanSendMessages:       true,
+			CanSendAudios:         true,
+			CanSendDocuments:      true,
+			CanSendPhotos:         true,
+			CanSendVideos:         true,
+			CanSendVideoNotes:     true,
+			CanSendVoiceNotes:     true,
+			CanSendPolls:          true,
+			CanSendOtherMessages:  true,
+			CanAddWebPagePreviews: true,
+			CanChangeInfo:         true,
+			CanInviteUsers:        true,
+			CanPinMessages:        true,
+			CanManageTopics:       true,
+			CanEditTag:            true,
+			CanReactToMessages:    true,
+		},
+	})
+	return err
+}
+
 // AnswerCallback acknowledges an inline keyboard press.
 func (g *Gateway) AnswerCallback(ctx context.Context, callbackID, text string) error {
 	_, err := g.bot.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
@@ -109,13 +137,21 @@ func (g *Gateway) AnswerCallback(ctx context.Context, callbackID, text string) e
 	return err
 }
 
-// SendLog is the log.LogSender implementation: plain text, no parse mode.
+// SendLog is the log.LogSender implementation. Admin-action records contain
+// HTML user mentions, so HTML is tried first; a parse error falls back to
+// plain text so the audit line is never lost.
 func (g *Gateway) SendLog(ctx context.Context, chatID int64, threadID int, text string) error {
-	_, err := g.bot.SendMessage(ctx, &bot.SendMessageParams{
+	params := &bot.SendMessageParams{
 		ChatID:          chatID,
 		MessageThreadID: threadID,
 		Text:            text,
-	})
+		ParseMode:       models.ParseModeHTML,
+	}
+	_, err := g.bot.SendMessage(ctx, params)
+	if errors.Is(err, bot.ErrorBadRequest) {
+		params.ParseMode = ""
+		_, err = g.bot.SendMessage(ctx, params)
+	}
 	return err
 }
 

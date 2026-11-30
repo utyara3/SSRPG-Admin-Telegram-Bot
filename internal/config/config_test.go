@@ -66,8 +66,8 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DBDSN != "file:data/bot.db" || cfg.TZ != "Europe/Moscow" {
-		t.Fatalf("unexpected defaults: %q %q", cfg.DBDSN, cfg.TZ)
+	if cfg.DBDSN != "file:data/bot.db" || cfg.TZ != "Europe/Moscow" || cfg.ContentFile != "configs/content.yml" {
+		t.Fatalf("unexpected defaults: %q %q %q", cfg.DBDSN, cfg.TZ, cfg.ContentFile)
 	}
 	if cfg.Location().String() != "Europe/Moscow" {
 		t.Fatalf("location = %s", cfg.Location())
