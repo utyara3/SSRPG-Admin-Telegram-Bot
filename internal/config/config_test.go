@@ -1,9 +1,49 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestLoadReadsConfigsEnvFromRepoRoot(t *testing.T) {
+	for _, key := range []string{
+		"BOT_TOKEN", "ADMIN_IDS", "ADMIN_CHAT_ID", "CHAT_ID",
+		"LOG_THREAD_ID", "PLATEAU_THREAD_ID", "REF_THREAD_ID",
+	} {
+		old, existed := os.LookupEnv(key)
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if existed {
+				_ = os.Setenv(key, old)
+			} else {
+				_ = os.Unsetenv(key)
+			}
+		})
+	}
+
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "configs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "BOT_TOKEN=123:abc\nADMIN_IDS=1,2\nADMIN_CHAT_ID=-100\nCHAT_ID=-200\n" +
+		"LOG_THREAD_ID=2\nPLATEAU_THREAD_ID=3\nREF_THREAD_ID=4\n"
+	if err := os.WriteFile(filepath.Join(dir, "configs", ".env"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BotToken != "123:abc" || cfg.ChatID != -200 || len(cfg.AdminIDs) != 2 {
+		t.Fatalf("configs/.env was not loaded: %+v", cfg)
+	}
+}
 
 func setRequired(t *testing.T) {
 	t.Helper()

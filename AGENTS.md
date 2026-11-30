@@ -17,7 +17,7 @@
 ## Окружение и запуск (текущий Go-бот)
 
 - Вход: `cmd/bot/main.go` → `app.Run()`; polling через `github.com/go-telegram/bot`, webhook не используется.
-- `.env` грузится из текущей рабочей директории, поэтому бот запускается из корня репозитория: `make run` (или `make build` → `./bin/bot`).
+- `.env` грузится из текущей рабочей директории, при отсутствии — `configs/.env`; поэтому бот запускается из корня репозитория: `make run` (или `make build` → `./bin/bot`). Переменные окружения имеют приоритет над файлами.
 - Переменные: обязательные `BOT_TOKEN`, `ADMIN_IDS` (через запятую, `int`), `ADMIN_CHAT_ID`, `CHAT_ID`, `LOG_THREAD_ID`, `PLATEAU_THREAD_ID`, `REF_THREAD_ID`; остальные — с дефолтами (`configs/.env.example`). `BOT_ID` больше не нужен: ID бота берётся из `GetMe`.
 - Состояние хранится в SQLite (`data/bot.db`), миграции — goose внутри бинаря.
 
