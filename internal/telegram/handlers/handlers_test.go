@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
+	"ssrpgtgbot/internal/config"
 	"ssrpgtgbot/internal/content"
 	"ssrpgtgbot/internal/domain"
 	"ssrpgtgbot/internal/domain/frames"
@@ -84,6 +85,21 @@ func TestStartDeepLinkHasNoKeyboard(t *testing.T) {
 	}
 	if s.sent[0].Keyboard != nil {
 		t.Fatal("rule deep link must be plain text")
+	}
+}
+
+func TestBanRequiresAdminAtHandlerLevel(t *testing.T) {
+	s := &fakeSender{}
+	texts, _ := testDeps(t)
+	cfg := &config.Config{AdminIDs: []int64{1}}
+	u := textUpdate("/ban @bad spam")
+	u.Message.From.ID = 999
+	Ban(s, nil, cfg, texts)(context.Background(), nil, u)
+	if len(s.sent) != 1 || s.sent[0].Text != texts.NoRights() {
+		t.Fatalf("reply = %+v", s.sent)
+	}
+	if len(s.resolved) != 0 {
+		t.Fatalf("target must not be resolved for a non-admin: %v", s.resolved)
 	}
 }
 
