@@ -1,0 +1,57 @@
+// Package service declares the contracts (interfaces) consumed by use-cases.
+// Interfaces are owned by the consumer: implementations live in storage/ and telegram/.
+package service
+
+import (
+	"context"
+	"time"
+
+	"ssrpgtgbot/internal/domain"
+)
+
+// Clock abstracts time for deterministic tests.
+type Clock interface {
+	Now() time.Time
+}
+
+// Users persists Telegram users.
+type Users interface {
+	Upsert(ctx context.Context, u domain.User) error
+	Get(ctx context.Context, id int64) (domain.User, error)
+}
+
+// ModerationStore persists moderation audit and current mutes.
+type ModerationStore interface {
+	RecordAction(ctx context.Context, a domain.ModAction) error
+	UpsertMute(ctx context.Context, m domain.Mute) error
+	ActiveMutes(ctx context.Context, chatID int64) ([]domain.Mute, error)
+	ExpireMutes(ctx context.Context, before time.Time) error
+}
+
+// RefStore enforces the per-user/per-day referral quota.
+type RefStore interface {
+	// Claim is an INSERT ... ON CONFLICT DO NOTHING.
+	// false means the quota for this content kind is exhausted.
+	Claim(ctx context.Context, p domain.RefPost) (bool, error)
+	RecentByHash(ctx context.Context, hash string, since time.Time) ([]domain.RefPost, error)
+	ByUserDay(ctx context.Context, userID int64, day time.Time) ([]domain.RefPost, error)
+}
+
+// Events appends audit events.
+type Events interface {
+	Append(ctx context.Context, e domain.Event) error
+}
+
+// Settings stores feature toggles and other key/value settings.
+type Settings interface {
+	GetBool(ctx context.Context, key string, fallback bool) (bool, error)
+	Set(ctx context.Context, key string, v any) error
+}
+
+// Sender is the outbound Telegram boundary implemented by the gateway.
+type Sender interface {
+	Send(ctx context.Context, m domain.OutMessage) (messageID int, err error)
+	Delete(ctx context.Context, chatID int64, messageID int) error
+	Restrict(ctx context.Context, chatID, userID int64, until time.Time) error
+	AnswerCallback(ctx context.Context, callbackID, text string) error
+}

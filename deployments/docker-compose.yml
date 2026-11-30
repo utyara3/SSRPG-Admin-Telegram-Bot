@@ -1,0 +1,25 @@
+services:
+  bot:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../configs/.env
+    environment:
+      DB_DSN: file:data/bot.db
+      LOG_FILE: logs/bot.log
+    volumes:
+      - ../data:/app/data
+      - ../logs:/app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "pidof bot || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
