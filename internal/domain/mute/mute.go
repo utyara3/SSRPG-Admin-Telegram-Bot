@@ -76,6 +76,13 @@ func Normalize(raw string) string {
 	return strings.Join(parts, " ")
 }
 
+// IsToken reports whether s is a duration token ("4h", "1d2h30m", "47м").
+// Moderation target parsing uses it to skip the duration when the target is
+// written after it ("/mute 1d @user") and to stop before the reason text.
+func IsToken(s string) bool {
+	return wordRE.MatchString(s) || tokenRE.MatchString(s)
+}
+
 // TakeLeft consumes leading duration words from args (the command name must
 // already be removed). It returns the raw duration and the remaining words,
 // which are the moderation reason. Both "4h 40m" and "1d2h30m" are accepted;
