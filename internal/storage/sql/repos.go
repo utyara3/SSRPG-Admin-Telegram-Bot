@@ -244,10 +244,10 @@ SELECT COUNT(*) FROM ref_posts WHERE user_id = ? AND day = ? AND kind = ?`,
 	}
 	_, err := r.q.ExecContext(ctx, `
 INSERT INTO ref_posts
-    (chat_id, thread_id, user_id, message_id, media_group_id, kind, code, content_hash, day, status)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    (chat_id, thread_id, user_id, message_id, media_group_id, kind, code, content_hash, day, status, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ChatID, p.ThreadID, p.UserID, p.MessageID, nullString(p.MediaGroupID),
-		p.Kind, nullString(p.Code), nullString(p.ContentHash), day, p.Status)
+		p.Kind, nullString(p.Code), nullString(p.ContentHash), day, p.Status, ts(p.CreatedAt))
 	return err == nil, err
 }
 

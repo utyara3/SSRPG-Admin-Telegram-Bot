@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -18,7 +19,8 @@ import (
 
 // Translate converts the quoted or replied-to text between keyboard layouts.
 // Without a usable source message the command itself is silently deleted.
-func Translate(sender service.Sender) bot.HandlerFunc {
+// An optional event store records successful translations for /stats.
+func Translate(sender service.Sender, events ...service.Events) bot.HandlerFunc {
 	return func(ctx context.Context, _ *bot.Bot, u *models.Update) {
 		msg := messageOf(u)
 		if msg == nil {
@@ -43,6 +45,17 @@ func Translate(sender service.Sender) bot.HandlerFunc {
 		if msg.From != nil {
 			userID = msg.From.ID
 		}
+		for _, store := range events {
+			if store == nil {
+				continue
+			}
+			if err := store.Append(ctx, domain.Event{
+				ChatID: msg.Chat.ID, ThreadID: msg.MessageThreadID, UserID: userID,
+				MessageID: msg.ID, Kind: "translate", CreatedAt: time.Now(),
+			}); err != nil {
+				logctx.From(ctx).Error("translate: event append failed", slog.Any("err", err))
+			}
+		}
 		logctx.From(ctx).Info("layout translated", slog.Int("source_message_id", source.ID),
 			slog.Int64("user_id", userID))
 	}
@@ -55,13 +68,29 @@ func domainOutMessage(msg *models.Message, text string, replyTo int) domain.OutM
 	}
 }
 
+// featureEnabled reads the runtime toggle; the env value is only a fallback.
+func featureEnabled(ctx context.Context, features *service.Features, cfg *config.Config,
+	key string, fallback bool) bool {
+	if features == nil {
+		return fallback
+	}
+	enabled, err := features.Enabled(ctx, key)
+	if err != nil {
+		logctx.From(ctx).Warn("feature lookup failed, using config default",
+			"key", key, slog.Any("err", err))
+		return fallback
+	}
+	return enabled
+}
+
 // NewMembers deletes the service message and greets every new human member
 // in the plateau topic. Only the configured main chat is handled.
-func NewMembers(sender service.Sender, auto *service.Automoderation, cfg *config.Config) bot.HandlerFunc {
+func NewMembers(sender service.Sender, auto *service.Automoderation, cfg *config.Config,
+	features *service.Features) bot.HandlerFunc {
 	return func(ctx context.Context, _ *bot.Bot, u *models.Update) {
 		msg := messageOf(u)
-		if msg == nil || len(msg.NewChatMembers) == 0 || cfg == nil ||
-			!cfg.FeatureWelcome || msg.Chat.ID != cfg.ChatID {
+		if msg == nil || len(msg.NewChatMembers) == 0 || cfg == nil || msg.Chat.ID != cfg.ChatID ||
+			!featureEnabled(ctx, features, cfg, service.FeatureWelcome, cfg.FeatureWelcome) {
 			return
 		}
 		if err := sender.Delete(ctx, msg.Chat.ID, msg.ID); err != nil {
@@ -81,11 +110,12 @@ func NewMembers(sender service.Sender, auto *service.Automoderation, cfg *config
 
 // RefFilter runs the referral-topic filter. Commands, admins and bots are
 // skipped; all decisions are delegated to the use-case.
-func RefFilter(auto *service.Automoderation, cfg *config.Config) bot.HandlerFunc {
+func RefFilter(auto *service.Automoderation, cfg *config.Config, features *service.Features) bot.HandlerFunc {
 	return func(ctx context.Context, _ *bot.Bot, u *models.Update) {
 		msg := messageOf(u)
-		if msg == nil || msg.From == nil || cfg == nil || !cfg.FeatureRefFilter ||
-			msg.Chat.ID != cfg.ChatID || msg.MessageThreadID != cfg.RefThreadID {
+		if msg == nil || msg.From == nil || cfg == nil || msg.Chat.ID != cfg.ChatID ||
+			msg.MessageThreadID != cfg.RefThreadID ||
+			!featureEnabled(ctx, features, cfg, service.FeatureRefFilter, cfg.FeatureRefFilter) {
 			return
 		}
 		if cfg.IsAdmin(msg.From.ID) || msg.From.IsBot {

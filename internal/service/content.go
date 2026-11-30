@@ -3,9 +3,12 @@ package service
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"ssrpgtgbot/internal/content"
+	"ssrpgtgbot/internal/domain"
 	"ssrpgtgbot/internal/domain/frames"
+	"ssrpgtgbot/internal/render"
 )
 
 // Texts renders replies using the editable YAML content. Keeping rendering
@@ -131,4 +134,106 @@ func (t *Texts) LogBan(target, actor, reason string) string {
 }
 func (t *Texts) LogUnban(target, actor, reason string) string {
 	return fmt.Sprintf(t.c.Moderation.LogUnban, target, actor, reason)
+}
+
+// Hidden admin commands. Everything is rendered here so no handler has to
+// build user-facing HTML.
+func (t *Texts) AdminNoRights() string      { return t.c.Admin.NoRights }
+func (t *Texts) AdminFail() string          { return t.c.Admin.Fail }
+func (t *Texts) AdminExportFail() string    { return t.c.Admin.ExportFail }
+func (t *Texts) AdminSettingsFail() string  { return t.c.Admin.SettingsFail }
+func (t *Texts) AdminSettingsUsage() string { return t.c.Admin.SettingsUsage }
+func (t *Texts) AdminExportCaption(at time.Time) string {
+	return fmt.Sprintf(t.c.Admin.ExportCaption, at.Format("2006-01-02 15:04:05"))
+}
+
+func (t *Texts) AdminUnknownFlag(flag string) string {
+	return fmt.Sprintf(t.c.Admin.SettingsUnknownFlag, render.Escape(flag))
+}
+
+func (t *Texts) AdminUnknownValue() string { return t.c.Admin.SettingsUnknownValue }
+
+func (t *Texts) AdminStats(o domain.Overview) string {
+	lines := []string{
+		t.c.Admin.StatsTitle,
+		fmt.Sprintf(t.c.Admin.StatsPeriod, o.Since.Format("2006-01-02 15:04"), durationLabel(o.Uptime)),
+		fmt.Sprintf(t.c.Admin.StatsUsers, o.UsersTotal, o.UsersHumans, o.UsersNew),
+		fmt.Sprintf(t.c.Admin.StatsActivity, o.Updates, o.Commands),
+		fmt.Sprintf(t.c.Admin.StatsTopCommands, countList(o.TopCommands, t.c.Admin.None)),
+		fmt.Sprintf(t.c.Admin.StatsModeration, countList(o.Moderation, t.c.Admin.None), o.MutesActive),
+		fmt.Sprintf(t.c.Admin.StatsAuto, o.Welcomes, o.Translates, countList(o.Deleted, t.c.Admin.None)),
+		fmt.Sprintf(t.c.Admin.StatsRef, o.RefAllowed, o.RefDeleted),
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (t *Texts) AdminRefStats(s domain.RefStats) string {
+	lines := []string{t.c.Admin.RefStatsTitle, fmt.Sprintf(t.c.Admin.RefStatsPeriod, len(s.Days))}
+	if s.AllowedTotal == 0 && s.DeletedTotal == 0 {
+		return strings.Join(append(lines, t.c.Admin.RefStatsEmpty), "\n")
+	}
+	for _, d := range s.Days {
+		lines = append(lines, fmt.Sprintf(t.c.Admin.RefStatsDay,
+			d.Day, d.Text, d.Photo, d.BadCode, d.Quota, d.Duplicate))
+	}
+	if len(s.TopUsers) > 0 {
+		parts := make([]string, 0, len(s.TopUsers))
+		for _, u := range s.TopUsers {
+			parts = append(parts, fmt.Sprintf("%s (%d)",
+				render.Escape(render.PlainName(u.User)), u.Count))
+		}
+		lines = append(lines, fmt.Sprintf(t.c.Admin.RefStatsTop, strings.Join(parts, ", ")))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (t *Texts) AdminSettings(states []domain.FlagState) string {
+	lines := []string{t.c.Admin.SettingsTitle}
+	for _, f := range states {
+		label := render.Escape(f.Alias)
+		switch f.Key {
+		case FeatureWelcome:
+			label += " (" + render.Escape(t.c.Admin.FlagWelcome) + ")"
+		case FeatureRefFilter:
+			label += " (" + render.Escape(t.c.Admin.FlagRef) + ")"
+		}
+		value := t.c.Admin.Disabled
+		if f.Enabled {
+			value = t.c.Admin.Enabled
+		}
+		lines = append(lines, fmt.Sprintf(t.c.Admin.SettingsLine, label, value))
+	}
+	lines = append(lines, t.c.Admin.SettingsUsage)
+	return strings.Join(lines, "\n")
+}
+
+func (t *Texts) AdminSettingsChanged(alias string, enabled bool) string {
+	value := t.c.Admin.Disabled
+	if enabled {
+		value = t.c.Admin.Enabled
+	}
+	return fmt.Sprintf(t.c.Admin.SettingsChanged, render.Escape(alias), value)
+}
+
+func countList(counts []domain.Count, empty string) string {
+	if len(counts) == 0 {
+		return empty
+	}
+	parts := make([]string, 0, len(counts))
+	for _, c := range counts {
+		parts = append(parts, fmt.Sprintf("%s (%d)", render.Escape(c.Name), c.Value))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func durationLabel(d time.Duration) string {
+	if d <= 0 {
+		return "0m"
+	}
+	h := int(d / time.Hour)
+	m := int((d % time.Hour) / time.Minute)
+	if h > 0 {
+		return fmt.Sprintf("%dh%dm", h, m)
+	}
+	return fmt.Sprintf("%dm", m)
 }

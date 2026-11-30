@@ -6,6 +6,7 @@ configs/.env
 data/
 logs/
 bin/
+backups/
 
 # Nix / direnv generated caches (keep .envrc, flake.nix and flake.lock tracked)
 .direnv/

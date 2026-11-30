@@ -6,27 +6,28 @@ import "time"
 
 // User mirrors a Telegram user as stored by the bot.
 type User struct {
-	ID           int64
-	Username     string
-	FirstName    string
-	LastName     string
-	LanguageCode string
-	IsBot        bool
-	FirstSeenAt  time.Time
-	LastSeenAt   time.Time
+	ID           int64     `json:"id"`
+	Username     string    `json:"username"`
+	FirstName    string    `json:"first_name"`
+	LastName     string    `json:"last_name"`
+	LanguageCode string    `json:"language_code"`
+	IsBot        bool      `json:"is_bot"`
+	FirstSeenAt  time.Time `json:"first_seen_at"`
+	LastSeenAt   time.Time `json:"last_seen_at"`
 }
 
 // ModAction is an append-only audit record for a moderation action.
 type ModAction struct {
-	ChatID      int64
-	UserID      int64
-	ActorID     int64
-	Action      string // mute|unmute|warn|ban|kick
-	Reason      string
-	DurationRaw string // "2h", "30m", "1d"; empty means forever
-	Until       *time.Time
-	MessageID   int
-	CreatedAt   time.Time
+	ID          int64      `json:"id"`
+	ChatID      int64      `json:"chat_id"`
+	UserID      int64      `json:"user_id"`
+	ActorID     int64      `json:"actor_id"`
+	Action      string     `json:"action"` // mute|unmute|warn|ban|kick
+	Reason      string     `json:"reason"`
+	DurationRaw string     `json:"duration_raw"` // "2h", "30m", "1d"; empty means forever
+	Until       *time.Time `json:"until"`
+	MessageID   int        `json:"message_id"`
+	CreatedAt   time.Time  `json:"created_at"`
 }
 
 // ModRequest is the transport-agnostic input for a moderation command.
@@ -88,42 +89,43 @@ type ChatMember struct {
 
 // Mute is the current moderation state for a user in a chat.
 type Mute struct {
-	ChatID    int64
-	UserID    int64
-	Until     *time.Time // nil = forever in the database
-	Reason    string
-	CreatedBy int64
-	CreatedAt time.Time
+	ChatID    int64      `json:"chat_id"`
+	UserID    int64      `json:"user_id"`
+	Until     *time.Time `json:"until"` // nil = forever in the database
+	Reason    string     `json:"reason"`
+	CreatedBy int64      `json:"created_by"`
+	CreatedAt time.Time  `json:"created_at"`
 	// Permissions is the snapshot of the user's rights taken immediately
 	// before the mute. Unmute restores exactly this set (never "all true").
-	Permissions *ChatPermissions
+	Permissions *ChatPermissions `json:"permissions,omitempty"`
 }
 
 // RefPost is a message posted in the "ref codes" topic.
 type RefPost struct {
-	ID           int64
-	ChatID       int64
-	ThreadID     int64
-	UserID       int64
-	MessageID    int
-	MediaGroupID string
-	Kind         string // text|photo
-	Code         string
-	ContentHash  string
-	Day          time.Time
-	Status       string // allowed|deleted_bad_code|deleted_quota|deleted_duplicate
-	CreatedAt    time.Time
+	ID           int64     `json:"id"`
+	ChatID       int64     `json:"chat_id"`
+	ThreadID     int64     `json:"thread_id"`
+	UserID       int64     `json:"user_id"`
+	MessageID    int       `json:"message_id"`
+	MediaGroupID string    `json:"media_group_id"`
+	Kind         string    `json:"kind"` // text|photo
+	Code         string    `json:"code"`
+	ContentHash  string    `json:"content_hash"`
+	Day          time.Time `json:"day"`
+	Status       string    `json:"status"` // allowed|deleted_bad_code|deleted_quota|deleted_duplicate
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // Event is an audit record about something that happened to an update.
 type Event struct {
-	ChatID    int64
-	ThreadID  int // 0 = no thread
-	UserID    int64
-	MessageID int
-	Kind      string // command|deleted|welcome|translate|ref
-	Name      string
-	CreatedAt time.Time
+	ID        int64     `json:"id"`
+	ChatID    int64     `json:"chat_id"`
+	ThreadID  int       `json:"thread_id"` // 0 = no thread
+	UserID    int64     `json:"user_id"`
+	MessageID int       `json:"message_id"`
+	Kind      string    `json:"kind"` // command|deleted|welcome|translate|ref
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // InlineKeyboard is a transport-agnostic description of an inline keyboard.

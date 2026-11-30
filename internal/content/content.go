@@ -25,6 +25,7 @@ type Content struct {
 	Moderation Moderation   `yaml:"moderation"`
 	Welcome    Welcome      `yaml:"welcome"`
 	Ref        Ref          `yaml:"ref"`
+	Admin      Admin        `yaml:"admin"`
 
 	ruleIndex map[string]int
 }
@@ -118,6 +119,40 @@ type Ref struct {
 	QuotaExceeded  string `yaml:"quota_exceeded"`
 }
 
+// Admin holds the texts of the hidden admin commands. The command names are
+// deliberately absent from Commands: they stay out of setMyCommands and /help.
+type Admin struct {
+	NoRights             string `yaml:"no_rights"`
+	Fail                 string `yaml:"fail"`
+	ExportFail           string `yaml:"export_fail"`
+	SettingsFail         string `yaml:"settings_fail"`
+	SettingsUsage        string `yaml:"settings_usage"`
+	SettingsUnknownFlag  string `yaml:"settings_unknown_flag"`
+	SettingsUnknownValue string `yaml:"settings_unknown_value"`
+	SettingsTitle        string `yaml:"settings_title"`
+	SettingsLine         string `yaml:"settings_line"`
+	SettingsChanged      string `yaml:"settings_changed"`
+	Enabled              string `yaml:"enabled"`
+	Disabled             string `yaml:"disabled"`
+	FlagWelcome          string `yaml:"flag_welcome"`
+	FlagRef              string `yaml:"flag_ref"`
+	StatsTitle           string `yaml:"stats_title"`
+	StatsPeriod          string `yaml:"stats_period"`
+	StatsUsers           string `yaml:"stats_users"`
+	StatsActivity        string `yaml:"stats_activity"`
+	StatsTopCommands     string `yaml:"stats_top_commands"`
+	StatsModeration      string `yaml:"stats_moderation"`
+	StatsAuto            string `yaml:"stats_auto"`
+	StatsRef             string `yaml:"stats_ref"`
+	RefStatsTitle        string `yaml:"refstats_title"`
+	RefStatsPeriod       string `yaml:"refstats_period"`
+	RefStatsDay          string `yaml:"refstats_day"`
+	RefStatsTop          string `yaml:"refstats_top"`
+	RefStatsEmpty        string `yaml:"refstats_empty"`
+	None                 string `yaml:"none"`
+	ExportCaption        string `yaml:"export_caption"`
+}
+
 var commandNameRE = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 
 // Load reads path, falling back to ./<basename> in the current directory when
@@ -163,6 +198,24 @@ func (c *Content) Validate() error {
 		"moderation.log_mute": c.Moderation.LogMute, "moderation.log_unmute": c.Moderation.LogUnmute,
 		"moderation.log_ban": c.Moderation.LogBan, "moderation.log_unban": c.Moderation.LogUnban,
 		"ref.deleted_bad_code": c.Ref.DeletedBadCode, "ref.quota_exceeded": c.Ref.QuotaExceeded,
+		"admin.no_rights": c.Admin.NoRights, "admin.fail": c.Admin.Fail,
+		"admin.export_fail": c.Admin.ExportFail, "admin.settings_fail": c.Admin.SettingsFail,
+		"admin.settings_usage":         c.Admin.SettingsUsage,
+		"admin.settings_unknown_flag":  c.Admin.SettingsUnknownFlag,
+		"admin.settings_unknown_value": c.Admin.SettingsUnknownValue,
+		"admin.settings_title":         c.Admin.SettingsTitle, "admin.settings_line": c.Admin.SettingsLine,
+		"admin.settings_changed": c.Admin.SettingsChanged,
+		"admin.enabled":          c.Admin.Enabled, "admin.disabled": c.Admin.Disabled,
+		"admin.flag_welcome": c.Admin.FlagWelcome, "admin.flag_ref": c.Admin.FlagRef,
+		"admin.stats_title": c.Admin.StatsTitle, "admin.stats_period": c.Admin.StatsPeriod,
+		"admin.stats_users": c.Admin.StatsUsers, "admin.stats_activity": c.Admin.StatsActivity,
+		"admin.stats_top_commands": c.Admin.StatsTopCommands,
+		"admin.stats_moderation":   c.Admin.StatsModeration, "admin.stats_auto": c.Admin.StatsAuto,
+		"admin.stats_ref":       c.Admin.StatsRef,
+		"admin.refstats_title":  c.Admin.RefStatsTitle,
+		"admin.refstats_period": c.Admin.RefStatsPeriod, "admin.refstats_day": c.Admin.RefStatsDay,
+		"admin.refstats_top": c.Admin.RefStatsTop, "admin.refstats_empty": c.Admin.RefStatsEmpty,
+		"admin.none": c.Admin.None, "admin.export_caption": c.Admin.ExportCaption,
 	} {
 		if strings.TrimSpace(value) == "" {
 			problems = append(problems, name+" must not be empty")

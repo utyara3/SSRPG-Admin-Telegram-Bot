@@ -59,6 +59,20 @@ type Settings interface {
 	Set(ctx context.Context, key string, v any) error
 }
 
+// StatsStore provides read-only aggregates for the hidden admin commands and
+// the metrics endpoint. Implementations use the read pool.
+type StatsStore interface {
+	Overview(ctx context.Context, since time.Time) (domain.Overview, error)
+	RefStats(ctx context.Context, since time.Time, loc *time.Location, days int) (domain.RefStats, error)
+	Snapshot(ctx context.Context) (domain.Snapshot, error)
+}
+
+// DocumentSender uploads a generated file (the /export snapshot). It is kept
+// separate from Sender so ordinary use-cases never need file-upload support.
+type DocumentSender interface {
+	SendDocument(ctx context.Context, chatID int64, threadID int, filename, caption string, data []byte) (int, error)
+}
+
 // Sender is the outbound Telegram boundary implemented by the gateway.
 type Sender interface {
 	Send(ctx context.Context, m domain.OutMessage) (messageID int, err error)

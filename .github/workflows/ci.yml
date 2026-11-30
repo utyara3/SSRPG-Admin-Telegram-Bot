@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - name: go vet
+        run: go vet ./...
+      - name: go test -race
+        run: go test -race ./...
+      - name: build binaries
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o /tmp/bot ./cmd/bot
+          CGO_ENABLED=0 go build -trimpath -o /tmp/bot-backup ./cmd/backup
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose config
+        run: docker compose -f deployments/docker-compose.yml config -q
+        env:
+          BOT_TOKEN: ci-placeholder
+      - name: docker build
+        run: docker build -f deployments/Dockerfile -t ssrpgtgbot:ci .

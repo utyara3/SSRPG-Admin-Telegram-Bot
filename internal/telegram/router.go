@@ -24,6 +24,9 @@ type Deps struct {
 	Health       service.HealthChecker
 	FramesBuffer *frames.AlbumBuffer
 	Moderation   *service.Moderation
+	Admin        *service.Admin
+	Features     *service.Features
+	Events       service.Events
 }
 
 // Register wires handlers and publishes the ASCII command list to Telegram.
@@ -72,7 +75,7 @@ func Register(ctx context.Context, b *bot.Bot, d Deps) error {
 	alias("кадры", bot.HandlerTypeMessageText, framesHandler)
 	alias("кадры", bot.HandlerTypePhotoCaption, framesHandler)
 
-	translate := handlers.Translate(d.Sender)
+	translate := handlers.Translate(d.Sender, d.Events)
 	h("translate", bot.HandlerTypeMessageText, translate)
 	alias("перевод", bot.HandlerTypeMessageText, translate)
 
@@ -95,6 +98,16 @@ func Register(ctx context.Context, b *bot.Bot, d Deps) error {
 	unban := handlers.Unban(d.Sender, d.Moderation, d.Config, texts)
 	h("unban", bot.HandlerTypeMessageText, unban)
 	alias("разбан", bot.HandlerTypeMessageText, unban)
+
+	// Hidden admin commands: handlers exist, but the names are deliberately
+	// absent from content.yml `commands` and from /help. Only admins can use
+	// them; non-admins get a denial and no statistics are leaked.
+	if d.Admin != nil {
+		h("stats", bot.HandlerTypeMessageText, handlers.Stats(d.Admin, d.Sender, d.Config, texts))
+		h("refstats", bot.HandlerTypeMessageText, handlers.RefStats(d.Admin, d.Sender, d.Config, texts))
+		h("export", bot.HandlerTypeMessageText, handlers.Export(d.Admin, d.Sender, d.Config, texts))
+		h("settings", bot.HandlerTypeMessageText, handlers.Settings(d.Admin, d.Sender, d.Config, texts))
+	}
 
 	commands := make([]models.BotCommand, 0, len(d.Content.Commands))
 	for _, cmd := range d.Content.Commands {

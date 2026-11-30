@@ -1,6 +1,6 @@
 # План портирования SSRPGTGBOT на Go
 
-Статус: проект архитектуры, этапы 1–4 реализованы; дальше — этап 5.
+Статус: этапы 1–6 реализованы; репозиторий готов к публикации.
 Дата: 2026-11-29 (обновлено 2026-11-30).
 
 > Старый Python-бот удалён из репозитория, не запускается и не содержит данных.
@@ -391,7 +391,7 @@ func (s *Store) InTx(ctx context.Context, fn func(r Repositories) error) (err er
 | `.rules`, `.0`, `.1.1`… | `/rules` — просто ссылка без inline-клавиатуры; deep-link `?start=rule_X` текстом |
 | `.aac`, `.manual`, `.dysan`, `.lb`, `.frames` | те же + RU-алиасы; `/frames` понимает дни/часы, reply и альбомы (§7.1) |
 | `.type_to_admin_chat` | `/say` с rate-limit и логированием (закрыта дыра без прав) |
-| — | `/help`, `/start`, `/ping`; этап 5: `/report`, `/stats`, `/refstats`, `/export`, `/settings` |
+| — | `/help`, `/start`, `/ping`; скрытые админские `/stats`, `/refstats`, `/export`, `/settings` (этап 5) |
 | новые участники | приветствие как раньше + `users` + дедуп по `message_id` + `FEATURE_WELCOME` |
 | реф-код | квота + паттерн + опц. дедуп; `/refstats` — этап 5 |
 
@@ -482,8 +482,8 @@ _ = logSink.FlushAndClose()// шаг 4
 2. ✅ **Контент и read-only команды** на `/`: rules + inline-навигация + deep-link `?start=rule_X`, aac, manual, dysan, lb, frames (reply + `AlbumBuffer` §7.1), RU-алиасы; редактируемые данные вынесены в `configs/content.yml`, добавлены дни/часы в `/frames`.
 3. ✅ **Модерация**: `/mute`, `/unmute`, `/mutes`, `/ban`, `/unban`, цель по reply/@username/ID, снимок и точное восстановление прав, аудит, пер-чат локи, сверка мутов на старте; подробное логирование команд/callback, устранены 429 при остановке. Правила отвечаются простой ссылкой без inline-навигации; причины модерации пишутся в лог-топик; консоль читаемая, файл JSON.
 4. ✅ **Автомодерация**: translate, welcome, реф-квота + паттерн (дедуп под флагом), идемпотентность.
-5. **Статистика и админ**: `/stats`, `/refstats`, `/export`, `/settings`, метрики.
-6. **Тесты/CI**, финальная проверка и публикация репозитория.
+5. ✅ **Статистика и админ**: скрытые `/stats`, `/refstats`, `/export`, `/settings` (нет в `setMyCommands` и `/help`, только для `ADMIN_IDS`), метрики. Все отчёты из БД через пул чтения; `/settings` переключает `feature_welcome`/`feature_ref_filter` в БД без рестарта; `/export` отправляет JSON-документ.
+6. ✅ **Тесты/CI**, бэкап (`cmd/backup`, `VACUUM INTO` + `integrity_check`), Docker multi-stage, `docker compose`, GitHub Actions, подготовка к публикации.
 
 ---
 
@@ -492,3 +492,13 @@ _ = logSink.FlushAndClose()// шаг 4
 - Старый бот удалён, не запускается и не содержит данных: параллельного запуска, двойных удалений и приветствий нет, отдельный даунтайм не нужен. `AGENTS.md` хранит его поведение как спецификацию.
 - Новый список команд и правил публикуется в чате закреплённым сообщением и через `setMyCommands`.
 - Основные риски: `SQLITE_BUSY` при росте воркеров (см. §6), data race в `AlbumBuffer` (§7.1), потеря хвоста логов при нарушении порядка §11. Все три покрыты тестами §12.
+
+---
+
+## 16. Этап 5: детали реализации
+
+- **Сокрытие:** хендлеры `/stats`, `/refstats`, `/export`, `/settings` регистрируются, но их имен отсутствуют в `configs/content.yml` → `commands` и в `/help`. Не-админ получает `❌ Недостаточно прав`; вторая проверка прав — в `service.Admin`. Запросы к статистике идут через `readDB`.
+- **Источники цифр:** постоянно пишутся `events` (`command` — middleware `CommandEvents`, `translate` — хендлер, `deleted`/`welcome`/`ref` — automoderation), `moderation_actions`, `mutes`, `ref_posts`, `processed_updates`. `/stats` — окно 24 ч + Всего, `/refstats` — 7 локальных календарных дней (день из `TZ`), `/export` — JSON всех таблиц без секретов.
+- **Настройки:** `settings` хранит `feature_welcome`/`feature_ref_filter`; дефолт из env используется как fallback. `/settings welcome|ref on|off` меняет значение в БД, automoderation читает флаг на каждый апдейт. Изменения настроек логируются только в stdout/файл (`admin_action` не выставляется).
+- **Метрики:** `METRICS_ENABLED` (по умолчанию `false`), `METRICS_ADDR` (`:9090`). `/metrics` в Prometheus text format и `/healthz`; счётчики в памяти, гауги — из `store.Overview`. Сервер останавливается до закрытия БД (шаг 3 в §11).
+- **Бэкапы:** `cmd/backup` запускается через `make backup` или `/app/bot-backup` в контейнере; `VACUUM INTO` не блокирует писателя в WAL, результат проверяется `PRAGMA integrity_check`. Ротация — внешним cron.

@@ -39,6 +39,7 @@ type Config struct {
 	RefDedupWindowHrs int    `env:"REF_DEDUP_WINDOW_HOURS" envDefault:"24"`
 	FeatureWelcome    bool   `env:"FEATURE_WELCOME" envDefault:"true"`
 	FeatureRefFilter  bool   `env:"FEATURE_REF_FILTER" envDefault:"true"`
+	MetricsEnabled    bool   `env:"METRICS_ENABLED" envDefault:"false"`
 	MetricsAddr       string `env:"METRICS_ADDR" envDefault:":9090"`
 
 	location *time.Location

@@ -9,8 +9,45 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"ssrpgtgbot/internal/domain"
 	"ssrpgtgbot/internal/logctx"
 )
+
+type fakeEvents struct{ events []domain.Event }
+
+func (f *fakeEvents) Append(_ context.Context, e domain.Event) error {
+	f.events = append(f.events, e)
+	return nil
+}
+
+func TestCommandEventsPersistsBareCommandName(t *testing.T) {
+	events := &fakeEvents{}
+	wrapped := CommandEvents(events, slog.Default())(func(context.Context, *bot.Bot, *models.Update) {})
+	u := &models.Update{Message: &models.Message{
+		ID: 8, Chat: models.Chat{ID: -100}, Text: "/mute@MyBot 1h reason",
+		From: &models.User{ID: 3},
+	}}
+	wrapped(context.Background(), nil, u)
+	if len(events.events) != 1 {
+		t.Fatalf("events = %+v", events.events)
+	}
+	e := events.events[0]
+	if e.Kind != "command" || e.Name != "mute" || e.UserID != 3 || e.MessageID != 8 {
+		t.Fatalf("event = %+v", e)
+	}
+	if e.CreatedAt.IsZero() {
+		t.Fatal("event timestamp is empty")
+	}
+}
+
+func TestCommandEventsIgnoresPlainMessages(t *testing.T) {
+	events := &fakeEvents{}
+	wrapped := CommandEvents(events, nil)(func(context.Context, *bot.Bot, *models.Update) {})
+	wrapped(context.Background(), nil, &models.Update{Message: &models.Message{Text: "hello"}})
+	if len(events.events) != 0 {
+		t.Fatalf("events = %+v", events.events)
+	}
+}
 
 type captured struct {
 	msg   string
