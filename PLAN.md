@@ -1,6 +1,6 @@
 # План портирования SSRPGTGBOT на Go
 
-Статус: проект архитектуры, этапы 1–3 реализованы; дальше — этап 4.
+Статус: проект архитектуры, этапы 1–4 реализованы; дальше — этап 5.
 Дата: 2026-11-29 (обновлено 2026-11-30).
 
 > Старый Python-бот удалён из репозитория, не запускается и не содержит данных.
@@ -20,8 +20,8 @@
 | Редактируемые данные | Тексты, ссылки, правила, кнопки, описания команд и модерации — в публичном `configs/content.yml` (без секретов); код читает через `internal/content`, отсутствующий файл = ошибка старта |
 | Реф-ветка | **Квота + паттерн** `[A-Za-z0-9]{4}`; дедуп по хэшу — опциональный флаг `REF_DEDUP_ENABLED=false` |
 | Параллелизм | `bot.WithWorkers(4)` + жёстко управляемый пул SQLite (см. §6) |
-| Лог-топик | Только действия админов через бота, помеченные `admin_action=true`; старт/стоп, команды и диагностика — только stdout/файл | Иначе бот спамит служебный топик и упирается в лимиты Telegram |
-| Остановка polling | Только отмена контекста. Bot API метод `close` не вызывается: он для переноса между локальными серверами и отдаёт 429 с `retry_after` до 600 с в первые 10 минут после запуска | Бывший `b.Close` на каждом стопе и был источником `too many requests` в логах |
+| Лог-топик | Только действия админов через бота, помеченные `admin_action=true`; старт/стоп, команды и диагностика — только stdout/файл. Иначе бот спамит служебный топик и упирается в лимиты Telegram |
+| Остановка polling | Только отмена контекста. Bot API метод `close` не вызывается: он для переноса между локальными серверами и отдаёт 429 с `retry_after` до 600 с в первые 10 минут после запуска Бывший `b.Close` на каждом стопе и был источником `too many requests` в логах |
 
 ---
 
@@ -46,7 +46,7 @@
 | Миграции | `pressly/goose` + `go:embed` | версионирование, up/down, миграции внутри бинаря |
 | SQL | `go:embed` `.sql` + тонкие репозитории (опц. `sqlc`) | без ORM; смена диалекта — новый каталог миграций + новая реализация интерфейсов |
 | Конфиг | `godotenv` + `caarlos0/env/v11` + `Validate()`; `go.yaml.in/yaml/v3` для контента | `.env` грузится из CWD; при старте один список всех отсутствующих переменных; `BOT_ID` не нужен (`GetMe()`); `CONTENT_FILE` задаёт путь к YAML |
-| Логи | `log/slog` + `gopkg.in/natefinch/lumberjack.v2` | stdout JSON + файл с ротацией 10МБ×5 + асинхронный Telegram-синк с батчем и rate-limit; middleware логирует каждую команду и callback |
+| Логи | `log/slog` + `gopkg.in/natefinch/lumberjack.v2` | читаемый stdout + файл JSON с ротацией 10МБ×5 + асинхронный Telegram-синк с батчем и rate-limit; middleware логирует каждую команду и callback |
 | Тесты | `testing`, `testify` (опц.), `httptest` | чистая логика и репозитории тестируются без сети |
 | CI | `golangci-lint`, `go vet`, `go test -race ./...`, `govulncheck`, GitHub Actions | — |
 | Деплой | multi-stage Dockerfile, docker-compose, healthcheck, бэкап через `litestream` или `sqlite3 .backup` | non-root, volume под `data/` и `logs/` |
@@ -160,7 +160,10 @@ type Settings   interface {
 type Sender interface {
     Send(ctx context.Context, m domain.OutMessage) (messageID int, err error)
     Delete(ctx context.Context, chatID int64, messageID int) error
-    Restrict(ctx context.Context, chatID, userID int64, until time.Time) error
+    Member(ctx context.Context, chatID int64, identity string) (domain.ChatMember, error)
+    Restrict(ctx context.Context, chatID, userID int64, perms domain.ChatPermissions, until time.Time) error
+    Ban(ctx context.Context, chatID, userID int64) error
+    Unban(ctx context.Context, chatID, userID int64) error
     AnswerCallback(ctx context.Context, callbackID, text string) error
 }
 ```
@@ -255,6 +258,7 @@ CREATE TABLE mutes (
     reason     TEXT,
     created_by BIGINT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    permissions TEXT,                     -- JSON-снимок прав до мута (миграция 00002)
     PRIMARY KEY (chat_id, user_id)
 );
 
@@ -382,14 +386,14 @@ func (s *Store) InTx(ctx context.Context, fn func(r Repositories) error) (err er
 
 | Старое | Новое |
 |---|---|
-| `.mute [d/h/m]` | `/mute [время] [причина]`, `/unmute`, `/mutes`; аудит в `moderation_actions`; сверка просроченных мутов на старте |
-| `.translate` | `/translate`, опц. сохранение регистра, rate-limit, счётчик событий |
-| `.rules`, `.0`, `.1.1`… | `/rules` + inline-навигация + deep-link |
+| `.mute [d/h/m]` | `/mute [время] [причина]`, `/unmute`, `/mutes`, `/ban`, `/unban`; цель — reply, `@username` или ID; аудит в `moderation_actions`; сверка просроченных мутов на старте |
+| `.translate` | `/translate`: silent delete без reply/цитаты, перевод раскладки en↔ru с потерей регистра |
+| `.rules`, `.0`, `.1.1`… | `/rules` — просто ссылка без inline-клавиатуры; deep-link `?start=rule_X` текстом |
 | `.aac`, `.manual`, `.dysan`, `.lb`, `.frames` | те же + RU-алиасы; `/frames` понимает дни/часы, reply и альбомы (§7.1) |
 | `.type_to_admin_chat` | `/say` с rate-limit и логированием (закрыта дыра без прав) |
-| — | `/help`, `/start`, `/report` (кнопки «Мут/Удалить/Игнор»), `/stats`, `/refstats`, `/export`, `/settings`, `/ping` |
+| — | `/help`, `/start`, `/ping`; этап 5: `/report`, `/stats`, `/refstats`, `/export`, `/settings` |
 | новые участники | приветствие как раньше + `users` + дедуп по `message_id` + `FEATURE_WELCOME` |
-| реф-код | квота + паттерн + опц. дедуп + `/refstats` |
+| реф-код | квота + паттерн + опц. дедуп; `/refstats` — этап 5 |
 
 ### 9.1 Алгоритм реферальной ветки
 
@@ -404,17 +408,18 @@ func (s *Store) InTx(ctx context.Context, fn func(r Repositories) error) (err er
 
 ### 9.2 Модерация (реализовано)
 
-- Две проверки прав (хендлер + use-case), как в старом боте; RU-алиасы `/мут`, `/размут`, `/муты`.
-- Парсер длительности (`internal/domain/mute`): `(\d+)\s*([dhmдчм])`, составные `1d2h30m`; невалидное/нулевое → навсегда + warning. Только второе слово команды — длительность, остальное — причина.
-- Telegram-нюанс: permanent mute = `until_date = now+366d` в API, `NULL` в БД; `restrictChatMember` со всеми `can_* = false`; `/unmute` — со всеми `can_* = true`.
-- Аудит и `mutes` — в одной транзакции `InTx`; лок по `chatID:userID` через `keyedlock` (§7.2); просроченные муты чистятся при старте.
+- Две проверки прав (хендлер + use-case), RU-алиасы `/мут`, `/размут`, `/муты`, `/бан`, `/разбан`. Цель — reply, `@username` или числовой ID (`getChatMember` через `getChat("@name")`); админы, боты и сам автор не могут быть целью.
+- Парсер длительности (`internal/domain/mute`): `(\d+)\s*([dhmдчм])`, составные `1d2h30m` и слова `4h 40m`, `2д 3h 47м`; невалидное/нулевое → навсегда + warning. Ведущие слова — длительность, остальное — причина; в лог пишется нормализованное значение с пробелами.
+- Перед мутом снимается снимок прав через `getChatMember` и сохраняется JSON в `mutes.permissions`. `restrictChatMember` при муте выставляет все `can_* = false`; `/unmute` применяет **только снимок**, не выдавая прав свыше. Permanent mute = `until_date = now+366d` в API, `NULL` в БД; без снимка API не вызывается.
+- `/ban`: `banChatMember` с `revoke_messages=true`; `/unban`: `unbanChatMember` с `only_if_banned=true`. Причина бана/анбана попадает в аудит и лог-топик.
+- Аудит (включая `unban`) и `mutes` — в одной транзакции `InTx`; лок по `chatID:userID` через `keyedlock` (§7.2); просроченные муты чистятся при старте.
 - Все тексты ответов и лог-шаблонов — в `configs/content.yml` (`moderation.*`).
 
 ---
 
 ## 10. Логирование
 
-- `slog` + три синк'а: stdout (JSON), файл с ротацией 10МБ×5 (текстовый формат старого логгера), TelegramSink.
+- `slog` + три синк'а: stdout в читаемом текстовом виде (`prettyHandler`), файл с ротацией 10МБ×5 в формате **JSON** (одна запись на строку), TelegramSink.
 - TelegramSink: буфер 256, батч 5 сообщений / 2 с, rate-limit 1 msg/с, при переполнении — только файл; хендлеры никогда не блокируются.
 - **Правило отправки:** в `CHAT_ID` / `LOG_THREAD_ID` уходит только запись с атрибутом `admin_action=true` (действие админа через бота: мут/анмут и т.п.). Все остальные записи — старт, стоп, миграции, ошибки polling'а, automoderation — идут только в stdout и файл. Помечать запись нужно явно через `log.AdminAction(...)`; молчаливое попадание в топик запрещено.
 - Подробная диагностика: middleware `CommandLog` пишет `command received` с полями `command` (без `@Bot`), `args`, `user_id`, `username`, `name`, `is_admin`, `chat_id`, `thread_id`, `message_id`; callback-запросы — `callback received` с `callback_data`. `UpdateAttrs` добавляет имя/логин пользователя ко всем записям. Уровень этих записей — INFO, но `admin_action` не выставляется.
@@ -475,8 +480,8 @@ _ = logSink.FlushAndClose()// шаг 4
 
 1. ✅ **Каркас**: config, slog+синк, `writeDB`/`readDB` + DSN PRAGMA + goose, DI, `/ping`, shutdown по §11, Docker.
 2. ✅ **Контент и read-only команды** на `/`: rules + inline-навигация + deep-link `?start=rule_X`, aac, manual, dysan, lb, frames (reply + `AlbumBuffer` §7.1), RU-алиасы; редактируемые данные вынесены в `configs/content.yml`, добавлены дни/часы в `/frames`.
-3. ✅ **Модерация**: `/mute`, `/unmute`, `/mutes`, аудит, пер-чат локи, сверка мутов на старте; подробное логирование команд/callback, устранены 429 при остановке.
-4. **Автомодерация**: translate, welcome, реф-квота + паттерн (дедуп под флагом), идемпотентность.
+3. ✅ **Модерация**: `/mute`, `/unmute`, `/mutes`, `/ban`, `/unban`, цель по reply/@username/ID, снимок и точное восстановление прав, аудит, пер-чат локи, сверка мутов на старте; подробное логирование команд/callback, устранены 429 при остановке. Правила отвечаются простой ссылкой без inline-навигации; причины модерации пишутся в лог-топик; консоль читаемая, файл JSON.
+4. ✅ **Автомодерация**: translate, welcome, реф-квота + паттерн (дедуп под флагом), идемпотентность.
 5. **Статистика и админ**: `/stats`, `/refstats`, `/export`, `/settings`, метрики.
 6. **Тесты/CI**, финальная проверка и публикация репозитория.
 

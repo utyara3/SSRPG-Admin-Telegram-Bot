@@ -118,21 +118,59 @@ func (r *ModRepo) UpsertMute(ctx context.Context, m domain.Mute) error {
 	if m.CreatedAt.IsZero() {
 		m.CreatedAt = time.Now()
 	}
+	var permissions any
+	if m.Permissions != nil {
+		raw, err := json.Marshal(m.Permissions)
+		if err != nil {
+			return err
+		}
+		permissions = string(raw)
+	}
 	_, err := r.q.ExecContext(ctx, `
-INSERT INTO mutes (chat_id, user_id, until_date, reason, created_by, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO mutes (chat_id, user_id, until_date, reason, created_by, created_at, permissions)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (chat_id, user_id) DO UPDATE SET
     until_date = excluded.until_date,
     reason = excluded.reason,
     created_by = excluded.created_by,
-    created_at = excluded.created_at`,
-		m.ChatID, m.UserID, tsPtr(m.Until), nullString(m.Reason), m.CreatedBy, ts(m.CreatedAt))
+    created_at = excluded.created_at,
+    permissions = excluded.permissions`,
+		m.ChatID, m.UserID, tsPtr(m.Until), nullString(m.Reason), m.CreatedBy, ts(m.CreatedAt), permissions)
 	return err
+}
+
+const muteColumns = `chat_id, user_id, until_date, reason, created_by, created_at, permissions`
+
+type rowScanner interface{ Scan(dest ...any) error }
+
+func scanMute(row rowScanner) (domain.Mute, error) {
+	var (
+		m                        domain.Mute
+		until, reason, permsJSON sql.NullString
+		createdAt                string
+	)
+	if err := row.Scan(&m.ChatID, &m.UserID, &until, &reason, &m.CreatedBy, &createdAt, &permsJSON); err != nil {
+		return domain.Mute{}, err
+	}
+	if until.Valid {
+		t := parseTS(until.String)
+		m.Until = &t
+	}
+	if permsJSON.Valid {
+		var perms domain.ChatPermissions
+		if err := json.Unmarshal([]byte(permsJSON.String), &perms); err != nil {
+			return domain.Mute{}, err
+		}
+		m.Permissions = &perms
+	}
+	m.Reason = reason.String
+	m.CreatedAt = parseTS(createdAt)
+	return m, nil
 }
 
 func (r *ModRepo) ActiveMutes(ctx context.Context, chatID int64) ([]domain.Mute, error) {
 	rows, err := r.q.QueryContext(ctx, `
-SELECT chat_id, user_id, until_date, reason, created_by, created_at
+SELECT `+muteColumns+`
 FROM mutes
 WHERE chat_id = ? AND (until_date IS NULL OR until_date > ?)
 ORDER BY created_at DESC`, chatID, ts(time.Now()))
@@ -143,23 +181,23 @@ ORDER BY created_at DESC`, chatID, ts(time.Now()))
 
 	var out []domain.Mute
 	for rows.Next() {
-		var (
-			m             domain.Mute
-			until, reason sql.NullString
-			createdAt     string
-		)
-		if err := rows.Scan(&m.ChatID, &m.UserID, &until, &reason, &m.CreatedBy, &createdAt); err != nil {
+		m, err := scanMute(rows)
+		if err != nil {
 			return nil, err
 		}
-		if until.Valid {
-			t := parseTS(until.String)
-			m.Until = &t
-		}
-		m.Reason = reason.String
-		m.CreatedAt = parseTS(createdAt)
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// GetMute returns the current mute for a user. A missing row is not an error.
+func (r *ModRepo) GetMute(ctx context.Context, chatID, userID int64) (domain.Mute, error) {
+	m, err := scanMute(r.q.QueryRowContext(ctx, `
+SELECT `+muteColumns+` FROM mutes WHERE chat_id = ? AND user_id = ?`, chatID, userID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Mute{}, nil
+	}
+	return m, err
 }
 
 // DeleteMute removes the current mute of a user in a chat.

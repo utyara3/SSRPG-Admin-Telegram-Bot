@@ -69,29 +69,52 @@ func (t *Texts) Help() string {
 	return t.c.Texts.HelpTitle + "\n" + strings.Join(t.c.Texts.HelpLines, "\n")
 }
 
+// RefQuotaExceeded is the short self-deleting answer in the referral topic.
+func (t *Texts) RefQuotaExceeded() string { return t.c.Ref.QuotaExceeded }
+
 // Moderation replies and log templates.
 
-func (t *Texts) NoRights() string       { return t.c.Moderation.NoRights }
-func (t *Texts) NoTarget() string       { return t.c.Moderation.NoTarget }
-func (t *Texts) UnmuteNoTarget() string { return t.c.Moderation.UnmuteNoTarget }
-func (t *Texts) MuteFail() string       { return t.c.Moderation.MuteFail }
-func (t *Texts) UnmuteFail() string     { return t.c.Moderation.UnmuteFail }
-func (t *Texts) MutesEmpty() string     { return t.c.Moderation.MutesEmpty }
-func (t *Texts) MutesFail() string      { return t.c.Moderation.MutesFail }
-func (t *Texts) MutesHeader() string    { return t.c.Moderation.MutesHeader }
-func (t *Texts) Forever() string        { return t.c.Moderation.Forever }
+func (t *Texts) NoRights() string         { return t.c.Moderation.NoRights }
+func (t *Texts) NoTarget() string         { return t.c.Moderation.NoTarget }
+func (t *Texts) UnmuteNoTarget() string   { return t.c.Moderation.UnmuteNoTarget }
+func (t *Texts) BanNoTarget() string      { return t.c.Moderation.BanNoTarget }
+func (t *Texts) UnbanNoTarget() string    { return t.c.Moderation.UnbanNoTarget }
+func (t *Texts) TargetNotFound() string   { return t.c.Moderation.TargetNotFound }
+func (t *Texts) TargetNotAllowed() string { return t.c.Moderation.TargetNotAllowed }
+func (t *Texts) NotSpecified() string     { return t.c.Moderation.NotSpecified }
+func (t *Texts) RestoreFail() string      { return t.c.Moderation.RestoreFail }
+func (t *Texts) MuteFail() string         { return t.c.Moderation.MuteFail }
+func (t *Texts) UnmuteFail() string       { return t.c.Moderation.UnmuteFail }
+func (t *Texts) BanFail() string          { return t.c.Moderation.BanFail }
+func (t *Texts) UnbanFail() string        { return t.c.Moderation.UnbanFail }
+func (t *Texts) MutesEmpty() string       { return t.c.Moderation.MutesEmpty }
+func (t *Texts) MutesFail() string        { return t.c.Moderation.MutesFail }
+func (t *Texts) MutesHeader() string      { return t.c.Moderation.MutesHeader }
+func (t *Texts) Forever() string          { return t.c.Moderation.Forever }
 func (t *Texts) MuteOK(mention string) string {
 	return fmt.Sprintf(t.c.Moderation.MuteOK, mention)
 }
 func (t *Texts) UnmuteOK(mention string) string {
 	return fmt.Sprintf(t.c.Moderation.UnmuteOK, mention)
 }
+func (t *Texts) BanOK(mention string) string {
+	return fmt.Sprintf(t.c.Moderation.BanOK, mention)
+}
+func (t *Texts) UnbanOK(mention string) string {
+	return fmt.Sprintf(t.c.Moderation.UnbanOK, mention)
+}
 func (t *Texts) MutesLine(mention, until string) string {
 	return fmt.Sprintf(t.c.Moderation.MutesLine, mention, until)
 }
-func (t *Texts) LogMute(target, actor, duration string) string {
-	return fmt.Sprintf(t.c.Moderation.LogMute, target, actor, duration)
+func (t *Texts) LogMute(target, actor, duration, reason string) string {
+	return fmt.Sprintf(t.c.Moderation.LogMute, target, actor, duration, reason)
 }
-func (t *Texts) LogUnmute(target, actor string) string {
-	return fmt.Sprintf(t.c.Moderation.LogUnmute, target, actor)
+func (t *Texts) LogUnmute(target, actor, reason string) string {
+	return fmt.Sprintf(t.c.Moderation.LogUnmute, target, actor, reason)
+}
+func (t *Texts) LogBan(target, actor, reason string) string {
+	return fmt.Sprintf(t.c.Moderation.LogBan, target, actor, reason)
+}
+func (t *Texts) LogUnban(target, actor, reason string) string {
+	return fmt.Sprintf(t.c.Moderation.LogUnban, target, actor, reason)
 }

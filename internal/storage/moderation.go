@@ -47,6 +47,26 @@ func (m *ModerationStore) ApplyUnmute(ctx context.Context, a domain.ModAction, a
 	})
 }
 
+func (m *ModerationStore) ApplyBan(ctx context.Context, a domain.ModAction, actor, target domain.User) error {
+	return m.store.InTx(ctx, func(r Repositories) error {
+		if err := r.Users.Upsert(ctx, actor); err != nil {
+			return err
+		}
+		if err := r.Users.Upsert(ctx, target); err != nil {
+			return err
+		}
+		return r.Moderation.RecordAction(ctx, a)
+	})
+}
+
+func (m *ModerationStore) ApplyUnban(ctx context.Context, a domain.ModAction, actor, target domain.User) error {
+	return m.ApplyBan(ctx, a, actor, target) // same audit-only transaction
+}
+
+func (m *ModerationStore) GetMute(ctx context.Context, chatID, userID int64) (domain.Mute, error) {
+	return m.store.Read().Moderation.GetMute(ctx, chatID, userID)
+}
+
 func (m *ModerationStore) ActiveMutes(ctx context.Context, chatID int64) ([]domain.Mute, error) {
 	return m.store.Read().Moderation.ActiveMutes(ctx, chatID)
 }

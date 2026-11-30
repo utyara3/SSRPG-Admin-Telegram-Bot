@@ -3,6 +3,7 @@ package log
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"sync"
@@ -33,6 +34,36 @@ func TestMessageHandlerKeepsFlagFromWithAttrs(t *testing.T) {
 	slog.New(h).With(slog.Bool(AdminActionKey, true)).Info("ban issued")
 	if !strings.Contains(buf.String(), "ban issued") {
 		t.Fatalf("admin action via WithAttrs was dropped: %q", buf.String())
+	}
+}
+
+func TestPrettyHandlerIsReadableAndKeepsAttributes(t *testing.T) {
+	var buf bytes.Buffer
+	h := newPrettyHandler(&buf, slog.LevelInfo)
+	slog.New(h).With(slog.String("logger", "ChatLogger.moderation")).Info(
+		"mute applied", slog.Int64("chat_id", -100), slog.String("reason", "spam"))
+	got := buf.String()
+	for _, want := range []string{"INFO", "ChatLogger.moderation", "mute applied", "chat_id=-100", "reason=spam"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("console log %q missing %q", got, want)
+		}
+	}
+	if strings.Contains(got, `"msg"`) || strings.Contains(got, `"time"`) {
+		t.Errorf("console log must not be JSON: %q", got)
+	}
+}
+
+func TestFileSinkRecordsAreJSON(t *testing.T) {
+	var buf bytes.Buffer
+	h := slog.NewJSONHandler(&buf, nil)
+	slog.New(h).With(slog.String("logger", "ChatLogger.moderation")).Info(
+		"mute applied", slog.Int64("chat_id", -100))
+	var record map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &record); err != nil {
+		t.Fatalf("file log is not valid JSON: %q: %v", buf.String(), err)
+	}
+	if record["msg"] != "mute applied" || record["logger"] != "ChatLogger.moderation" {
+		t.Fatalf("record = %+v", record)
 	}
 }
 

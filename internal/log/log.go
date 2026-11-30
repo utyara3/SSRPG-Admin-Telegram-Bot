@@ -1,5 +1,6 @@
-// Package log wires slog to three sinks: JSON on stdout, a rotating file in
-// the old bot's text format, and an asynchronous Telegram sink.
+// Package log wires slog to three sinks: a human-readable console stream, a
+// rotating file with one JSON object per record, and an asynchronous Telegram
+// sink for explicit admin actions only.
 package log
 
 import (
@@ -64,8 +65,8 @@ func Setup(cfg *config.Config) (*slog.Logger, *TelegramSink, error) {
 	tgSink := NewTelegramSink(256).WithTarget(cfg.ChatID, cfg.LogThreadID)
 
 	handlers := []slog.Handler{
-		slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}),
-		newOldFormatHandler(fileWriter, level),
+		newPrettyHandler(os.Stdout, level),
+		slog.NewJSONHandler(fileWriter, &slog.HandlerOptions{Level: level}),
 		newMessageHandler(tgSink, level),
 	}
 
@@ -129,10 +130,10 @@ func (h *fanoutHandler) WithGroup(name string) slog.Handler {
 	return next
 }
 
-// oldFormatHandler renders records like the previous Python logger:
+// prettyHandler renders records for the console, keeping every attribute:
 //
-//	[2006-01-02 15:04:05] - [ChatLogger.<module>] - [INFO] - message key=value
-type oldFormatHandler struct {
+//	2026-11-30 12:34:56 INFO  ChatLogger.moderation  mute applied  chat_id=-100
+type prettyHandler struct {
 	w      io.Writer
 	mu     *sync.Mutex
 	level  slog.Leveler
@@ -140,50 +141,44 @@ type oldFormatHandler struct {
 	groups []string
 }
 
-func newOldFormatHandler(w io.Writer, level slog.Leveler) *oldFormatHandler {
-	return &oldFormatHandler{w: w, mu: &sync.Mutex{}, level: level}
+func newPrettyHandler(w io.Writer, level slog.Leveler) *prettyHandler {
+	return &prettyHandler{w: w, mu: &sync.Mutex{}, level: level}
 }
 
-func (h *oldFormatHandler) Enabled(_ context.Context, l slog.Level) bool {
+func (h *prettyHandler) Enabled(_ context.Context, l slog.Level) bool {
 	return l >= h.level.Level()
 }
 
-func (h *oldFormatHandler) Handle(_ context.Context, r slog.Record) error {
+func (h *prettyHandler) Handle(_ context.Context, r slog.Record) error {
 	name := "bot"
-	for _, a := range h.attrs {
-		if a.Key == "logger" {
-			name = a.Value.String()
-			break
-		}
-	}
 	extra := make([]string, 0, len(h.attrs))
-	for _, a := range h.attrs {
-		if a.Key == "logger" {
-			continue
-		}
-		extra = append(extra, attrString(h.groups, a))
-	}
-	r.Attrs(func(a slog.Attr) bool {
+	collect := func(a slog.Attr) {
 		if a.Key == "logger" {
 			name = a.Value.String()
 		} else {
 			extra = append(extra, attrString(h.groups, a))
 		}
+	}
+	for _, a := range h.attrs {
+		collect(a)
+	}
+	r.Attrs(func(a slog.Attr) bool {
+		collect(a)
 		return true
 	})
 
 	var b strings.Builder
-	b.WriteString("[")
 	b.WriteString(r.Time.Format("2006-01-02 15:04:05"))
-	b.WriteString("] - [")
+	b.WriteString(" ")
+	level := strings.ToUpper(r.Level.String())
+	b.WriteString(level)
+	b.WriteString(strings.Repeat(" ", 6-len(level)))
 	b.WriteString(name)
-	b.WriteString("] - [")
-	b.WriteString(strings.ToUpper(r.Level.String()))
-	b.WriteString("] - ")
+	b.WriteString("  ")
 	b.WriteString(r.Message)
-	if len(extra) > 0 {
-		b.WriteString(" ")
-		b.WriteString(strings.Join(extra, " "))
+	for _, a := range extra {
+		b.WriteString("  ")
+		b.WriteString(a)
 	}
 	b.WriteString("\n")
 
@@ -193,13 +188,13 @@ func (h *oldFormatHandler) Handle(_ context.Context, r slog.Record) error {
 	return err
 }
 
-func (h *oldFormatHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+func (h *prettyHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	next := *h
 	next.attrs = append(append([]slog.Attr(nil), h.attrs...), attrs...)
 	return &next
 }
 
-func (h *oldFormatHandler) WithGroup(name string) slog.Handler {
+func (h *prettyHandler) WithGroup(name string) slog.Handler {
 	next := *h
 	next.groups = append(append([]string(nil), h.groups...), name)
 	return &next

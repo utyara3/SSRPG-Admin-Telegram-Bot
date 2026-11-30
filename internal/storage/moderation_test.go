@@ -24,9 +24,14 @@ func TestModerationStoreAppliesAndExpiresMutes(t *testing.T) {
 	action := domain.ModAction{
 		ChatID: -100, UserID: 2, ActorID: 1, Action: "mute", DurationRaw: "1h", Until: &until,
 	}
-	state := domain.Mute{ChatID: -100, UserID: 2, Until: &until, CreatedBy: 1}
+	permissions := domain.ChatPermissions{CanSendMessages: true, CanInviteUsers: true}
+	state := domain.Mute{ChatID: -100, UserID: 2, Until: &until, CreatedBy: 1, Permissions: &permissions}
 	if err := mod.ApplyMute(ctx, action, state, actor, target); err != nil {
 		t.Fatal(err)
+	}
+	stored, err := mod.GetMute(ctx, -100, 2)
+	if err != nil || stored.Permissions == nil || *stored.Permissions != permissions {
+		t.Fatalf("stored permissions = %+v, err = %v", stored.Permissions, err)
 	}
 
 	// Both users were upserted by the same transaction (FKs are ON).
