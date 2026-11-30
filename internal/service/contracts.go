@@ -51,6 +51,7 @@ type Settings interface {
 // Sender is the outbound Telegram boundary implemented by the gateway.
 type Sender interface {
 	Send(ctx context.Context, m domain.OutMessage) (messageID int, err error)
+	Edit(ctx context.Context, chatID int64, messageID int, text string, keyboard *domain.InlineKeyboard) error
 	Delete(ctx context.Context, chatID int64, messageID int) error
 	Restrict(ctx context.Context, chatID, userID int64, until time.Time) error
 	AnswerCallback(ctx context.Context, callbackID, text string) error
