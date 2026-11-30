@@ -21,10 +21,13 @@ func (realClock) Now() time.Time { return time.Now() }
 // NewRealClock returns the production Clock.
 func NewRealClock() Clock { return realClock{} }
 
-// Users persists Telegram users.
+// Users persists Telegram users. ByUsername backs moderation by @username:
+// the Bot API's getChatMember needs a numeric id, while getChat("@name") only
+// works for chats/channels, not for users.
 type Users interface {
 	Upsert(ctx context.Context, u domain.User) error
 	Get(ctx context.Context, id int64) (domain.User, error)
+	ByUsername(ctx context.Context, username string) (domain.User, error)
 }
 
 // ModerationStore persists moderation audit and current mutes. ApplyMute and

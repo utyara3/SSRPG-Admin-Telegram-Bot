@@ -20,13 +20,14 @@ var (
 	framesRE  = regexp.MustCompile(`(\d+)\s*[fк]`)
 )
 
-// Count reproduces the old bot's formula: 30 frames per second, 60 seconds
-// per minute. Days and hours are new: 1 hour = 60 minutes, 1 day = 24 hours.
-// Missing values are zero; only the first match of each unit is used.
+// Count converts days/hours/minutes/seconds/frames into frames at 30 fps.
+// 1 minute = 60 seconds, 1 hour = 60 minutes, 1 day = 24 hours — the hour and
+// day multipliers must include the seconds of every smaller unit. Missing
+// values are zero; only the first match of each unit is used.
 func Count(text string) int {
 	lower := strings.ToLower(text)
-	return firstInt(daysRE, lower)*24*60*30 +
-		firstInt(hoursRE, lower)*60*30 +
+	return firstInt(daysRE, lower)*24*60*60*30 +
+		firstInt(hoursRE, lower)*60*60*30 +
 		firstInt(minutesRE, lower)*60*30 +
 		firstInt(secondsRE, lower)*30 +
 		firstInt(framesRE, lower)

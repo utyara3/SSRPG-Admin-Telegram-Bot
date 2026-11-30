@@ -45,6 +45,10 @@ func TestContentIsVerbatim(t *testing.T) {
 	if !strings.Contains(texts.LB(), c.Links.LB) {
 		t.Fatalf("lb reply lacks link: %q", texts.LB())
 	}
+	if !strings.HasPrefix(texts.RulesLink(), "<a href='"+c.Links.Rules+"'>") ||
+		!strings.Contains(texts.RulesLink(), c.Texts.RulesLink) {
+		t.Fatalf("rules reply lacks clickable link: %q", texts.RulesLink())
+	}
 }
 
 func TestFramesText(t *testing.T) {
@@ -55,7 +59,7 @@ func TestFramesText(t *testing.T) {
 	}{
 		{"2m 30s 12f", "4512 кадров"},
 		{"1М 15S 3к", "2253 кадров"},
-		{"1d 2h 3m 4s 5f", "52325 кадров"},
+		{"1d 2h 3m 4s 5f", "2813525 кадров"},
 		{"", "Нет текста для обработки."},
 		{"/frames", "0 кадров"},
 	} {

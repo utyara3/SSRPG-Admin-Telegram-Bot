@@ -105,29 +105,68 @@ func TestBanRequiresAdminAtHandlerLevel(t *testing.T) {
 
 func TestTargetFromArgsByUsername(t *testing.T) {
 	s := &fakeSender{}
-	texts, _ := testDeps(t)
 	u := textUpdate("/ban @bad spam")
 	user, rest, ok := targetFromArgs(context.Background(), s, u.Message,
-		strings.Fields(commandArg(u.Message.Text)), texts.BanNoTarget(), texts)
-	if !ok || user.ID != 42 || user.Username != "bad" || strings.Join(rest, " ") != "spam" {
+		strings.Fields(commandArg(u.Message.Text)), "no target")
+	if !ok || user.ID != 0 || user.Username != "bad" || strings.Join(rest, " ") != "spam" {
 		t.Fatalf("target=%+v rest=%v ok=%v", user, rest, ok)
 	}
-	if len(s.resolved) != 1 || s.resolved[0] != "@bad" {
-		t.Fatalf("resolved = %v", s.resolved)
+	// Resolution happens in the use-case: getChatMember needs a numeric id.
+	if len(s.resolved) != 0 {
+		t.Fatalf("unexpected member lookup: %v", s.resolved)
 	}
 }
 
 func TestTargetFromArgsByID(t *testing.T) {
 	s := &fakeSender{}
-	texts, _ := testDeps(t)
 	u := textUpdate("/unban 123456")
 	user, rest, ok := targetFromArgs(context.Background(), s, u.Message,
-		strings.Fields(commandArg(u.Message.Text)), texts.UnbanNoTarget(), texts)
-	if !ok || user.ID != 42 || len(rest) != 0 {
+		strings.Fields(commandArg(u.Message.Text)), "no target")
+	if !ok || user.ID != 123456 || user.Username != "" || len(rest) != 0 {
 		t.Fatalf("target=%+v rest=%v ok=%v", user, rest, ok)
 	}
-	if len(s.resolved) != 1 || s.resolved[0] != "123456" {
-		t.Fatalf("resolved = %v", s.resolved)
+}
+
+func TestTargetFromArgsDurationBeforeTarget(t *testing.T) {
+	s := &fakeSender{}
+	for _, tc := range []struct {
+		text     string
+		wantID   int64
+		wantName string
+		wantRest string
+	}{
+		{"/mute 1d 9038393948 тест", 9038393948, "", "1d тест"},
+		{"/mute 1d @bad реклама", 0, "bad", "1d реклама"},
+		{"/mute @bad 4h 40m реклама", 0, "bad", "4h 40m реклама"},
+	} {
+		u := textUpdate(tc.text)
+		user, rest, ok := targetFromArgs(context.Background(), s, u.Message,
+			strings.Fields(commandArg(u.Message.Text)), "no target")
+		if !ok || user.ID != tc.wantID || user.Username != tc.wantName || strings.Join(rest, " ") != tc.wantRest {
+			t.Errorf("%q: target=%+v rest=%v ok=%v", tc.text, user, rest, ok)
+		}
+	}
+}
+
+func TestTargetFromArgsExplicitWinsOverReply(t *testing.T) {
+	s := &fakeSender{}
+	u := textUpdate("/mute 1d 9038393948")
+	// The admin replied to their own message while typing the target.
+	u.Message.ReplyToMessage = &models.Message{From: &models.User{ID: 1, Username: "admin"}}
+	user, _, ok := targetFromArgs(context.Background(), s, u.Message,
+		strings.Fields(commandArg(u.Message.Text)), "no target")
+	if !ok || user.ID != 9038393948 {
+		t.Fatalf("target=%+v ok=%v; explicit argument must win over reply", user, ok)
+	}
+}
+
+func TestTargetFromArgsIgnoresNumberInReason(t *testing.T) {
+	s := &fakeSender{}
+	u := textUpdate("/mute 1h реклама 123")
+	_, _, ok := targetFromArgs(context.Background(), s, u.Message,
+		strings.Fields(commandArg(u.Message.Text)), "no target")
+	if ok {
+		t.Fatal("a number after the reason must not be treated as a target")
 	}
 }
 

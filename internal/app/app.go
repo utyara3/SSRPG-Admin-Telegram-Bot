@@ -65,6 +65,7 @@ func Run() error {
 	// Shared services used by use-cases, middleware and admin commands.
 	clock := service.NewRealClock()
 	eventStore := storage.NewEventStore(store)
+	userStore := storage.NewUserStore(store)
 	settingsStore := storage.NewSettingsStore(store)
 	statsStore := storage.NewStatsStore(store)
 	features := service.NewFeatures(settingsStore, cfg.FeatureWelcome, cfg.FeatureRefFilter)
@@ -80,6 +81,7 @@ func Run() error {
 			middleware.Recover(logger),
 			middleware.Slog(logger),
 			middleware.Idempotency(store.Write().Updates, logger),
+			middleware.UserDirectory(userStore, logger),
 			middleware.CommandEvents(eventStore, logger),
 			middleware.CommandLog(logger, cfg.IsAdmin, collector),
 		),
@@ -114,14 +116,14 @@ func Run() error {
 	framesBuffer := frames.NewAlbumBuffer(750*time.Millisecond, time.Minute,
 		handlers.FramesAlbumReady(gateway, texts))
 
-	moderation := service.NewModeration(modStore, gateway, clock, texts,
+	moderation := service.NewModeration(modStore, userStore, gateway, clock, texts,
 		cfg.Location(), cfg.IsAdmin)
 
 	admin := service.NewAdmin(statsStore, features, gateway, gateway, texts,
 		clock, cfg.Location(), cfg.IsAdmin)
 
 	automodation := service.NewAutomoderation(
-		storage.NewUserStore(store), eventStore, storage.NewRefStore(store),
+		userStore, eventStore, storage.NewRefStore(store),
 		gateway, clock, texts, cfg.RefCode(), cfg.Location(),
 		cfg.RefTextPerDay, cfg.RefPhotoPerDay, cfg.RefDedupEnabled,
 		time.Duration(cfg.RefDedupWindowHrs)*time.Hour,

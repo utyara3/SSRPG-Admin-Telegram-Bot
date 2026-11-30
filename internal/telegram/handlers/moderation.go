@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"log/slog"
 	"strconv"
 	"strings"
 
@@ -16,36 +15,61 @@ import (
 	"ssrpgtgbot/internal/service"
 )
 
-// targetFromArgs returns the moderation target and the words left after it.
-// A reply to the offender takes precedence; otherwise the first argument must
-// be an @username or a numeric Telegram id.
+// targetFromArgs finds the moderation target among the command arguments and
+// returns it together with the words left for duration/reason parsing. The
+// target may stand before or after the duration: both "/mute @bad 1h spam" and
+// "/mute 1d 123456789 spam" are accepted. An explicit @username or numeric id
+// wins over a reply: admins often reply to their own message while typing a
+// target, and replying must not silently replace that target with the author
+// of the replied-to message. Only leading duration words are scanned, so a
+// number in the reason text is not mistaken for a user id.
+//
+// Resolution of the identity itself happens in the use-case: @usernames need a
+// directory lookup (getChatMember only accepts numeric ids), so no Telegram
+// call is made here.
 func targetFromArgs(ctx context.Context, sender service.Sender, msg *models.Message,
-	args []string, noTarget string, texts *service.Texts) (domain.User, []string, bool) {
+	args []string, noTarget string) (domain.User, []string, bool) {
+	targetIdx := -1
+	for i, arg := range args {
+		if isTargetIdentity(arg) {
+			targetIdx = i
+			break
+		}
+		if !mute.IsToken(arg) {
+			break // reason text started; no target after it
+		}
+	}
+	if targetIdx >= 0 {
+		identity := args[targetIdx]
+		rest := make([]string, 0, len(args)-1)
+		rest = append(rest, args[:targetIdx]...)
+		rest = append(rest, args[targetIdx+1:]...)
+		if id, ok := numericID(identity); ok {
+			return domain.User{ID: id}, rest, true
+		}
+		return domain.User{Username: strings.TrimPrefix(identity, "@")}, rest, true
+	}
 	if reply := msg.ReplyToMessage; reply != nil && reply.From != nil && !reply.From.IsBot {
 		return userFromTelegram(reply.From), args, true
 	}
-	if len(args) == 0 {
-		logctx.From(ctx).Warn("moderation: no target", "message_id", msg.ID)
-		reply(ctx, sender, msg, noTarget, nil)
-		return domain.User{}, nil, false
+	logctx.From(ctx).Warn("moderation: no target", "message_id", msg.ID)
+	reply(ctx, sender, msg, noTarget, nil)
+	return domain.User{}, nil, false
+}
+
+// numericID parses a positive Telegram id. A plain number cannot be a
+// duration token (those always carry a d/h/m suffix), so it is unambiguous.
+func numericID(s string) (int64, bool) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil && n > 0
+}
+
+func isTargetIdentity(s string) bool {
+	if strings.HasPrefix(s, "@") && len(s) > 1 {
+		return true
 	}
-	identity := args[0]
-	isID := false
-	if n, err := strconv.ParseInt(identity, 10, 64); err == nil && n > 0 {
-		isID = true
-	}
-	if !strings.HasPrefix(identity, "@") && !isID {
-		logctx.From(ctx).Warn("moderation: invalid target argument", "arg", identity)
-		reply(ctx, sender, msg, noTarget, nil)
-		return domain.User{}, nil, false
-	}
-	member, err := sender.Member(ctx, msg.Chat.ID, identity)
-	if err != nil || member.User.ID == 0 {
-		logctx.From(ctx).Warn("moderation: target lookup failed", "arg", identity, slog.Any("err", err))
-		reply(ctx, sender, msg, texts.TargetNotFound(), nil)
-		return domain.User{}, nil, false
-	}
-	return member.User, args[1:], true
+	_, ok := numericID(s)
+	return ok
 }
 
 // Mute handles /mute [время] [причина]. Time is made of leading duration
@@ -58,7 +82,7 @@ func Mute(sender service.Sender, mod *service.Moderation, cfg *config.Config, te
 			return
 		}
 		target, rest, ok := targetFromArgs(ctx, sender, msg, strings.Fields(commandArg(msg.Text)),
-			texts.NoTarget(), texts)
+			texts.NoTarget())
 		if !ok {
 			return
 		}
@@ -76,7 +100,7 @@ func Unmute(sender service.Sender, mod *service.Moderation, cfg *config.Config, 
 			return
 		}
 		target, rest, ok := targetFromArgs(ctx, sender, msg, strings.Fields(commandArg(msg.Text)),
-			texts.UnmuteNoTarget(), texts)
+			texts.UnmuteNoTarget())
 		if !ok {
 			return
 		}
@@ -93,7 +117,7 @@ func Ban(sender service.Sender, mod *service.Moderation, cfg *config.Config, tex
 			return
 		}
 		target, rest, ok := targetFromArgs(ctx, sender, msg, strings.Fields(commandArg(msg.Text)),
-			texts.BanNoTarget(), texts)
+			texts.BanNoTarget())
 		if !ok {
 			return
 		}
@@ -110,7 +134,7 @@ func Unban(sender service.Sender, mod *service.Moderation, cfg *config.Config, t
 			return
 		}
 		target, rest, ok := targetFromArgs(ctx, sender, msg, strings.Fields(commandArg(msg.Text)),
-			texts.UnbanNoTarget(), texts)
+			texts.UnbanNoTarget())
 		if !ok {
 			return
 		}

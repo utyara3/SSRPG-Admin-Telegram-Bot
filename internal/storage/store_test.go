@@ -72,6 +72,34 @@ func TestOpenMigratesAndAppliesPRAGMA(t *testing.T) {
 	}
 }
 
+func TestUserByUsername(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, "file:"+filepath.Join(t.TempDir(), "bot.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+
+	users := NewUserStore(s)
+	if err := users.Upsert(ctx, domain.User{ID: 42, Username: "Bad_Guy", FirstName: "Bob"}); err != nil {
+		t.Fatal(err)
+	}
+	// An update without a username must not erase the known one.
+	if err := users.Upsert(ctx, domain.User{ID: 42, FirstName: "Bob"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := users.ByUsername(ctx, "@bad_guy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != 42 || got.Username != "Bad_Guy" {
+		t.Fatalf("ByUsername = %+v", got)
+	}
+	if _, err := users.ByUsername(ctx, "@ghost"); err != sql.ErrNoRows {
+		t.Fatalf("unknown username error = %v, want sql.ErrNoRows", err)
+	}
+}
+
 func TestInTxUsesBeginImmediate(t *testing.T) {
 	ctx := context.Background()
 	dsn := "file:" + filepath.Join(t.TempDir(), "bot.db")

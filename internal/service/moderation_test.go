@@ -101,8 +101,9 @@ func moderationFixture() (*Moderation, *fakeModStore, *fakeModSender) {
 		panic(err)
 	}
 	store, sender := &fakeModStore{}, &fakeModSender{}
+	users := &fakeUsers{users: map[int64]domain.User{2: {ID: 2, Username: "bad"}}}
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	mod := NewModeration(store, sender, fakeClock{now: now}, NewTexts(c), time.UTC, func(id int64) bool { return id == 1 })
+	mod := NewModeration(store, users, sender, fakeClock{now: now}, NewTexts(c), time.UTC, func(id int64) bool { return id == 1 })
 	return mod, store, sender
 }
 
@@ -234,5 +235,51 @@ func TestMutesList(t *testing.T) {
 	last := sender.sent[len(sender.sent)-1].Text
 	if last != "Активные муты:\n• <a href=\"tg://user?id=2\">2</a> — навсегда" {
 		t.Fatalf("mutes reply = %q", last)
+	}
+}
+
+// A target given as @username is resolved through the user directory before
+// getChatMember, which only accepts numeric ids.
+func TestMuteByUsername(t *testing.T) {
+	c, err := content.Load("../../configs/content.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, sender := &fakeModStore{}, &fakeModSender{}
+	users := &fakeUsers{users: map[int64]domain.User{2: {ID: 2, Username: "bad"}}}
+	mod := NewModeration(store, users, sender, fakeClock{now: time.Now()}, NewTexts(c), time.UTC,
+		func(id int64) bool { return id == 1 })
+
+	r := modReq()
+	r.Target = domain.User{Username: "@bad"} // no numeric id from the handler
+	r.DurationRaw = "1d"
+	mod.Mute(context.Background(), r)
+
+	if len(sender.restrictedUntil) != 1 {
+		t.Fatalf("restrict calls = %d", len(sender.restrictedUntil))
+	}
+	if len(store.mutes) != 1 || store.mutes[0].UserID != 2 {
+		t.Fatalf("mute state = %+v", store.mutes)
+	}
+}
+
+func TestMuteByUnknownUsername(t *testing.T) {
+	c, err := content.Load("../../configs/content.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeModSender{}
+	mod := NewModeration(&fakeModStore{}, &fakeUsers{}, sender, fakeClock{now: time.Now()},
+		NewTexts(c), time.UTC, func(id int64) bool { return id == 1 })
+
+	r := modReq()
+	r.Target = domain.User{Username: "ghost"}
+	mod.Mute(context.Background(), r)
+
+	if len(sender.restrictedUntil) != 0 {
+		t.Fatal("unknown username must not be restricted")
+	}
+	if len(sender.sent) != 1 || sender.sent[0].Text != NewTexts(c).TargetNotFound() {
+		t.Fatalf("reply = %+v", sender.sent)
 	}
 }
