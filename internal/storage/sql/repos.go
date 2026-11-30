@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"ssrpgtgbot/internal/domain"
@@ -56,10 +57,10 @@ func (r *UserRepo) Upsert(ctx context.Context, u domain.User) error {
 INSERT INTO users (id, username, first_name, last_name, language_code, is_bot, first_seen_at, last_seen_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id) DO UPDATE SET
-    username = excluded.username,
+    username = COALESCE(excluded.username, users.username),
     first_name = excluded.first_name,
     last_name = excluded.last_name,
-    language_code = excluded.language_code,
+    language_code = COALESCE(excluded.language_code, users.language_code),
     is_bot = excluded.is_bot,
     last_seen_at = excluded.last_seen_at`,
 		u.ID, nullString(u.Username), u.FirstName, u.LastName,
@@ -68,15 +69,30 @@ ON CONFLICT (id) DO UPDATE SET
 }
 
 func (r *UserRepo) Get(ctx context.Context, id int64) (domain.User, error) {
+	return scanUser(r.q.QueryRowContext(ctx, `
+SELECT id, username, first_name, last_name, language_code, is_bot, first_seen_at, last_seen_at
+FROM users WHERE id = ?`, id))
+}
+
+// ByUsername resolves an @username to the most recently seen user with that
+// name. Usernames are stored without '@' and compared case-insensitively.
+func (r *UserRepo) ByUsername(ctx context.Context, username string) (domain.User, error) {
+	return scanUser(r.q.QueryRowContext(ctx, `
+SELECT id, username, first_name, last_name, language_code, is_bot, first_seen_at, last_seen_at
+FROM users
+WHERE username = ? COLLATE NOCASE
+ORDER BY last_seen_at DESC
+LIMIT 1`, strings.TrimPrefix(strings.TrimSpace(username), "@")))
+}
+
+func scanUser(row rowScanner) (domain.User, error) {
 	var (
 		u                   domain.User
 		username, lang      sql.NullString
 		firstSeen, lastSeen string
 		isBot               int
 	)
-	err := r.q.QueryRowContext(ctx, `
-SELECT id, username, first_name, last_name, language_code, is_bot, first_seen_at, last_seen_at
-FROM users WHERE id = ?`, id).Scan(
+	err := row.Scan(
 		&u.ID, &username, &u.FirstName, &u.LastName, &lang, &isBot, &firstSeen, &lastSeen)
 	if err != nil {
 		return domain.User{}, err

@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"sync"
 	"testing"
@@ -113,6 +114,52 @@ func TestCommandLogSkipsPlainMessages(t *testing.T) {
 	})
 	if len(h.records) != 0 {
 		t.Fatalf("plain messages must not be logged as commands: %+v", h.records)
+	}
+}
+
+type recordingUsers struct {
+	seen map[int64]domain.User
+}
+
+func (r *recordingUsers) Upsert(_ context.Context, u domain.User) error {
+	if r.seen == nil {
+		r.seen = make(map[int64]domain.User)
+	}
+	r.seen[u.ID] = u
+	return nil
+}
+func (r *recordingUsers) Get(_ context.Context, id int64) (domain.User, error) {
+	return r.seen[id], nil
+}
+func (r *recordingUsers) ByUsername(_ context.Context, username string) (domain.User, error) {
+	for _, u := range r.seen {
+		if u.Username == username {
+			return u, nil
+		}
+	}
+	return domain.User{}, sql.ErrNoRows
+}
+
+func TestUserDirectoryRecordsMessageAndReplyAuthors(t *testing.T) {
+	users := &recordingUsers{}
+	nextCalled := false
+	wrapped := UserDirectory(users, nil)(func(context.Context, *bot.Bot, *models.Update) { nextCalled = true })
+	u := &models.Update{Message: &models.Message{
+		ID: 7, Chat: models.Chat{ID: -100},
+		From:           &models.User{ID: 1, Username: "admin"},
+		ReplyToMessage: &models.Message{From: &models.User{ID: 2, Username: "bad"}},
+	}}
+	wrapped(context.Background(), nil, u)
+
+	if !nextCalled {
+		t.Fatal("middleware must call next")
+	}
+	if len(users.seen) != 2 || users.seen[1].Username != "admin" || users.seen[2].Username != "bad" {
+		t.Fatalf("directory = %+v", users.seen)
+	}
+	got, err := users.ByUsername(context.Background(), "bad")
+	if err != nil || got.ID != 2 {
+		t.Fatalf("ByUsername(bad) = %+v, %v", got, err)
 	}
 }
 

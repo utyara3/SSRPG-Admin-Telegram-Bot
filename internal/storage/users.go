@@ -23,3 +23,8 @@ func (u *UserStore) Upsert(ctx context.Context, user domain.User) error {
 func (u *UserStore) Get(ctx context.Context, id int64) (domain.User, error) {
 	return u.store.Read().Users.Get(ctx, id)
 }
+
+// ByUsername resolves @name through the same read pool as Get.
+func (u *UserStore) ByUsername(ctx context.Context, username string) (domain.User, error) {
+	return u.store.Read().Users.ByUsername(ctx, username)
+}

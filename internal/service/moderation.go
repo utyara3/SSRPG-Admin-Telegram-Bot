@@ -21,6 +21,7 @@ import (
 // state through ModerationStore.
 type Moderation struct {
 	store   ModerationStore
+	users   Users
 	sender  Sender
 	clock   Clock
 	texts   *Texts
@@ -29,13 +30,13 @@ type Moderation struct {
 	isAdmin func(int64) bool
 }
 
-func NewModeration(store ModerationStore, sender Sender, clock Clock, texts *Texts,
+func NewModeration(store ModerationStore, users Users, sender Sender, clock Clock, texts *Texts,
 	loc *time.Location, isAdmin func(int64) bool) *Moderation {
 	if loc == nil {
 		loc = time.UTC
 	}
 	return &Moderation{
-		store: store, sender: sender, clock: clock, texts: texts,
+		store: store, users: users, sender: sender, clock: clock, texts: texts,
 		loc: loc, locks: &keyedlock.Locks{}, isAdmin: isAdmin,
 	}
 }
@@ -76,7 +77,20 @@ func (m *Moderation) lock(r domain.ModRequest) func() {
 func (m *Moderation) resolveTarget(ctx context.Context, r *domain.ModRequest, allowInactive bool) (domain.ChatMember, bool) {
 	identity := strconv.FormatInt(r.Target.ID, 10)
 	if r.Target.ID == 0 && r.Target.Username != "" {
-		identity = "@" + strings.TrimPrefix(r.Target.Username, "@")
+		username := strings.TrimPrefix(r.Target.Username, "@")
+		if m.users == nil {
+			m.logger(ctx).Warn("moderation: no user directory for username", slog.String("username", username))
+			m.reply(ctx, *r, m.texts.TargetNotFound())
+			return domain.ChatMember{}, false
+		}
+		user, err := m.users.ByUsername(ctx, username)
+		if err != nil || user.ID == 0 {
+			m.logger(ctx).Warn("moderation: username not found",
+				slog.String("username", username), slog.Any("err", err))
+			m.reply(ctx, *r, m.texts.TargetNotFound())
+			return domain.ChatMember{}, false
+		}
+		identity = strconv.FormatInt(user.ID, 10)
 	}
 	member, err := m.sender.Member(ctx, r.ChatID, identity)
 	if err != nil {

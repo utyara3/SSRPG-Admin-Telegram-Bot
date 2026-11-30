@@ -140,6 +140,84 @@ func CommandEvents(events service.Events, logger *slog.Logger) bot.Middleware {
 	}
 }
 
+// UserDirectory remembers users seen in updates. Moderation by @username
+// needs a numeric Telegram id (getChatMember accepts only numbers, while
+// getChat("@name") only resolves chats/channels, not user accounts), so the
+// username -> id mapping is persisted here and reused by the use-case.
+func UserDirectory(users service.Users, logger *slog.Logger) bot.Middleware {
+	return func(next bot.HandlerFunc) bot.HandlerFunc {
+		return func(ctx context.Context, b *bot.Bot, u *models.Update) {
+			seen := make(map[int64]struct{})
+			for _, user := range usersOf(u) {
+				if user == nil || user.ID == 0 || user.Username == "" {
+					continue
+				}
+				if _, dup := seen[user.ID]; dup {
+					continue
+				}
+				seen[user.ID] = struct{}{}
+				if err := users.Upsert(ctx, userFromTelegram(user)); err != nil && logger != nil {
+					logger.Error("user directory upsert failed",
+						slog.Any("err", err), slog.Int64("user_id", user.ID))
+				}
+			}
+			next(ctx, b, u)
+		}
+	}
+}
+
+// usersOf collects every user attached to an update, including the author of
+// the replied-to message (admins often target that person) and new members.
+func usersOf(u *models.Update) []*models.User {
+	var out []*models.User
+	messageUsers := func(m *models.Message) {
+		if m == nil {
+			return
+		}
+		if m.From != nil {
+			out = append(out, m.From)
+		}
+		if m.ReplyToMessage != nil && m.ReplyToMessage.From != nil {
+			out = append(out, m.ReplyToMessage.From)
+		}
+		for i := range m.NewChatMembers {
+			out = append(out, &m.NewChatMembers[i])
+		}
+		if m.LeftChatMember != nil {
+			out = append(out, m.LeftChatMember)
+		}
+	}
+	messageUsers(u.Message)
+	messageUsers(u.EditedMessage)
+	messageUsers(u.ChannelPost)
+	if u.CallbackQuery != nil {
+		out = append(out, &u.CallbackQuery.From)
+	}
+	if u.InlineQuery != nil {
+		out = append(out, u.InlineQuery.From)
+	}
+	if u.MyChatMember != nil {
+		out = append(out, &u.MyChatMember.From)
+	}
+	if u.ChatMember != nil {
+		out = append(out, &u.ChatMember.From)
+	}
+	if u.ChatJoinRequest != nil {
+		out = append(out, &u.ChatJoinRequest.From)
+	}
+	if u.PollAnswer != nil {
+		out = append(out, u.PollAnswer.User)
+	}
+	return out
+}
+
+func userFromTelegram(u *models.User) domain.User {
+	return domain.User{
+		ID: u.ID, Username: u.Username, FirstName: u.FirstName,
+		LastName: u.LastName, LanguageCode: u.LanguageCode, IsBot: u.IsBot,
+	}
+}
+
 // commandOf extracts the bare command name (without the optional @bot suffix)
 // and its arguments. Cyrillic aliases have no bot_command entity, so parsing
 // the raw text covers both ASCII and RU commands.

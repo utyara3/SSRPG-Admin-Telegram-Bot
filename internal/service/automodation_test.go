@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"regexp"
 	"strings"
 	"testing"
@@ -22,6 +23,14 @@ func (f *fakeUsers) Upsert(_ context.Context, u domain.User) error {
 }
 func (f *fakeUsers) Get(_ context.Context, id int64) (domain.User, error) {
 	return f.users[id], nil
+}
+func (f *fakeUsers) ByUsername(_ context.Context, username string) (domain.User, error) {
+	for _, u := range f.users {
+		if strings.EqualFold(strings.TrimPrefix(u.Username, "@"), strings.TrimPrefix(username, "@")) {
+			return u, nil
+		}
+	}
+	return domain.User{}, sql.ErrNoRows
 }
 
 type fakeEvents struct{ events []domain.Event }
