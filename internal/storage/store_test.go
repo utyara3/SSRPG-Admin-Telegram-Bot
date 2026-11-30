@@ -133,7 +133,7 @@ func TestClaimRaceAllowsExactlyOne(t *testing.T) {
 					Kind:      "text",
 					Day:       time.Now(),
 					Status:    "allowed",
-				})
+				}, 1)
 				if err == nil && ok {
 					mu.Lock()
 					winners++
@@ -155,5 +155,36 @@ func TestClaimRaceAllowsExactlyOne(t *testing.T) {
 	}
 	if winners != 1 {
 		t.Fatalf("winners = %d, want exactly 1", winners)
+	}
+}
+
+func TestRefQuotaLimitFromConfig(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, "file:"+filepath.Join(t.TempDir(), "bot.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.Write().Users.Upsert(ctx, domain.User{ID: 42, FirstName: "A"}); err != nil {
+		t.Fatal(err)
+	}
+
+	post := func(id int) bool {
+		var ok bool
+		err := s.InTx(ctx, func(r Repositories) error {
+			var err error
+			ok, err = r.Ref.Claim(ctx, domain.RefPost{
+				ChatID: -100, ThreadID: 7, UserID: 42, MessageID: id,
+				Kind: "photo", Day: time.Now(), Status: "allowed",
+			}, 2)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !post(1) || !post(2) || post(3) {
+		t.Fatal("limit=2 must allow two posts and reject the third")
 	}
 }

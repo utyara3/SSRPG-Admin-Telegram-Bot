@@ -32,15 +32,18 @@ type Users interface {
 type ModerationStore interface {
 	ApplyMute(ctx context.Context, a domain.ModAction, m domain.Mute, actor, target domain.User) error
 	ApplyUnmute(ctx context.Context, a domain.ModAction, actor, target domain.User) error
+	ApplyBan(ctx context.Context, a domain.ModAction, actor, target domain.User) error
+	ApplyUnban(ctx context.Context, a domain.ModAction, actor, target domain.User) error
+	GetMute(ctx context.Context, chatID, userID int64) (domain.Mute, error)
 	ActiveMutes(ctx context.Context, chatID int64) ([]domain.Mute, error)
 	ExpireMutes(ctx context.Context, before time.Time) (int64, error)
 }
 
 // RefStore enforces the per-user/per-day referral quota.
 type RefStore interface {
-	// Claim is an INSERT ... ON CONFLICT DO NOTHING.
-	// false means the quota for this content kind is exhausted.
-	Claim(ctx context.Context, p domain.RefPost) (bool, error)
+	// Claim inserts an allowed post unless limit posts of this kind already
+	// exist for the local day. false means the quota is exhausted.
+	Claim(ctx context.Context, p domain.RefPost, user domain.User, limit int) (bool, error)
 	RecentByHash(ctx context.Context, hash string, since time.Time) ([]domain.RefPost, error)
 	ByUserDay(ctx context.Context, userID int64, day time.Time) ([]domain.RefPost, error)
 }
@@ -61,7 +64,13 @@ type Sender interface {
 	Send(ctx context.Context, m domain.OutMessage) (messageID int, err error)
 	Edit(ctx context.Context, chatID int64, messageID int, text string, keyboard *domain.InlineKeyboard) error
 	Delete(ctx context.Context, chatID int64, messageID int) error
-	Restrict(ctx context.Context, chatID, userID int64, until time.Time) error
-	LiftRestrictions(ctx context.Context, chatID, userID int64) error
+	// Member resolves a numeric user id or an @username in the chat and
+	// returns the user together with their current permissions.
+	Member(ctx context.Context, chatID int64, identity string) (domain.ChatMember, error)
+	// Restrict applies exactly the given permissions. A zero until means
+	// forever; the gateway translates it to now+366d for the Bot API.
+	Restrict(ctx context.Context, chatID, userID int64, permissions domain.ChatPermissions, until time.Time) error
+	Ban(ctx context.Context, chatID, userID int64) error
+	Unban(ctx context.Context, chatID, userID int64) error
 	AnswerCallback(ctx context.Context, callbackID, text string) error
 }

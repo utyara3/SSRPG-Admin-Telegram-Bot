@@ -5,7 +5,10 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -53,7 +56,7 @@ func (g *Gateway) Send(ctx context.Context, m domain.OutMessage) (int, error) {
 	return msg.ID, nil
 }
 
-// Edit replaces the text and inline keyboard of a bot message (rule navigation).
+// Edit replaces the text and inline keyboard of a bot message.
 func (g *Gateway) Edit(ctx context.Context, chatID int64, messageID int, text string, keyboard *domain.InlineKeyboard) error {
 	params := &bot.EditMessageTextParams{
 		ChatID:    chatID,
@@ -81,49 +84,187 @@ func (g *Gateway) Delete(ctx context.Context, chatID int64, messageID int) error
 	return err
 }
 
-// Restrict mutes a user. All can_* permissions are false. A zero until means
+// Member resolves a user by numeric id or @username and reads their chat
+// membership. Username resolution goes through getChat("@name") because
+// getChatMember accepts only numeric user ids in this Bot API version.
+func (g *Gateway) Member(ctx context.Context, chatID int64, identity string) (domain.ChatMember, error) {
+	identity = strings.TrimSpace(identity)
+	var userID int64
+	if strings.HasPrefix(identity, "@") {
+		if len(identity) < 2 {
+			return domain.ChatMember{}, fmt.Errorf("gateway: empty username")
+		}
+		chat, err := g.bot.GetChat(ctx, &bot.GetChatParams{ChatID: identity})
+		if err != nil {
+			return domain.ChatMember{}, err
+		}
+		userID = chat.ID
+	} else {
+		var err error
+		userID, err = strconv.ParseInt(identity, 10, 64)
+		if err != nil || userID == 0 {
+			return domain.ChatMember{}, fmt.Errorf("gateway: invalid user id %q", identity)
+		}
+	}
+
+	member, err := g.bot.GetChatMember(ctx, &bot.GetChatMemberParams{
+		ChatID: chatID, UserID: userID,
+	})
+	if err != nil {
+		return domain.ChatMember{}, err
+	}
+	out := domain.ChatMember{}
+	switch {
+	case member.Owner != nil:
+		out.Status, out.Privileged = string(models.ChatMemberTypeOwner), true
+		out.User, _ = userFromTelegram(member.Owner.User)
+	case member.Administrator != nil:
+		out.Status, out.Privileged = string(models.ChatMemberTypeAdministrator), true
+		out.User, _ = userFromTelegram(&member.Administrator.User)
+	case member.Member != nil:
+		out.Status = string(models.ChatMemberTypeMember)
+		out.User, _ = userFromTelegram(member.Member.User)
+		out.Permissions, err = g.defaultPermissions(ctx, chatID)
+		if err != nil {
+			return domain.ChatMember{}, err
+		}
+	case member.Restricted != nil:
+		r := member.Restricted
+		out.Status = string(models.ChatMemberTypeRestricted)
+		out.User, _ = userFromTelegram(r.User)
+		out.Permissions = permissionsFromTelegram(models.ChatPermissions{
+			CanSendMessages:       r.CanSendMessages,
+			CanSendAudios:         r.CanSendAudios,
+			CanSendDocuments:      r.CanSendDocuments,
+			CanSendPhotos:         r.CanSendPhotos,
+			CanSendVideos:         r.CanSendVideos,
+			CanSendVideoNotes:     r.CanSendVideoNotes,
+			CanSendVoiceNotes:     r.CanSendVoiceNotes,
+			CanSendPolls:          r.CanSendPolls,
+			CanSendOtherMessages:  r.CanSendOtherMessages,
+			CanAddWebPagePreviews: r.CanAddWebPagePreviews,
+			CanChangeInfo:         r.CanChangeInfo,
+			CanInviteUsers:        r.CanInviteUsers,
+			CanPinMessages:        r.CanPinMessages,
+			CanManageTopics:       r.CanManageTopics,
+			CanEditTag:            r.CanEditTag,
+			CanReactToMessages:    r.CanReactToMessages,
+		})
+	case member.Left != nil:
+		out.Status = string(models.ChatMemberTypeLeft)
+		out.User, _ = userFromTelegram(member.Left.User)
+	case member.Banned != nil:
+		out.Status = string(models.ChatMemberTypeBanned)
+		out.User, _ = userFromTelegram(member.Banned.User)
+	default:
+		return domain.ChatMember{}, fmt.Errorf("gateway: unsupported chat member status %q", member.Type)
+	}
+	if out.User.ID == 0 {
+		return domain.ChatMember{}, fmt.Errorf("gateway: chat member has no user id")
+	}
+	return out, nil
+}
+
+func (g *Gateway) defaultPermissions(ctx context.Context, chatID int64) (domain.ChatPermissions, error) {
+	chat, err := g.bot.GetChat(ctx, &bot.GetChatParams{ChatID: chatID})
+	if err != nil {
+		return domain.ChatPermissions{}, err
+	}
+	if chat.Permissions == nil {
+		// Telegram omits the field when the chat has all default rights.
+		return domain.ChatPermissions{
+			CanSendMessages: true, CanSendAudios: true, CanSendDocuments: true,
+			CanSendPhotos: true, CanSendVideos: true, CanSendVideoNotes: true,
+			CanSendVoiceNotes: true, CanSendPolls: true, CanSendOtherMessages: true,
+			CanAddWebPagePreviews: true, CanChangeInfo: false, CanInviteUsers: true,
+			CanPinMessages: false, CanManageTopics: false,
+		}, nil
+	}
+	return permissionsFromTelegram(*chat.Permissions), nil
+}
+
+func userFromTelegram(u *models.User) (domain.User, bool) {
+	if u == nil {
+		return domain.User{}, false
+	}
+	return domain.User{
+		ID: u.ID, Username: u.Username, FirstName: u.FirstName,
+		LastName: u.LastName, LanguageCode: u.LanguageCode, IsBot: u.IsBot,
+	}, true
+}
+
+func permissionsFromTelegram(p models.ChatPermissions) domain.ChatPermissions {
+	return domain.ChatPermissions{
+		CanSendMessages:       p.CanSendMessages,
+		CanSendAudios:         p.CanSendAudios,
+		CanSendDocuments:      p.CanSendDocuments,
+		CanSendPhotos:         p.CanSendPhotos,
+		CanSendVideos:         p.CanSendVideos,
+		CanSendVideoNotes:     p.CanSendVideoNotes,
+		CanSendVoiceNotes:     p.CanSendVoiceNotes,
+		CanSendPolls:          p.CanSendPolls,
+		CanSendOtherMessages:  p.CanSendOtherMessages,
+		CanAddWebPagePreviews: p.CanAddWebPagePreviews,
+		CanChangeInfo:         p.CanChangeInfo,
+		CanInviteUsers:        p.CanInviteUsers,
+		CanPinMessages:        p.CanPinMessages,
+		CanManageTopics:       p.CanManageTopics,
+		CanEditTag:            p.CanEditTag,
+		CanReactToMessages:    p.CanReactToMessages,
+	}
+}
+
+func permissionsToTelegram(p domain.ChatPermissions) models.ChatPermissions {
+	return models.ChatPermissions{
+		CanSendMessages:       p.CanSendMessages,
+		CanSendAudios:         p.CanSendAudios,
+		CanSendDocuments:      p.CanSendDocuments,
+		CanSendPhotos:         p.CanSendPhotos,
+		CanSendVideos:         p.CanSendVideos,
+		CanSendVideoNotes:     p.CanSendVideoNotes,
+		CanSendVoiceNotes:     p.CanSendVoiceNotes,
+		CanSendPolls:          p.CanSendPolls,
+		CanSendOtherMessages:  p.CanSendOtherMessages,
+		CanAddWebPagePreviews: p.CanAddWebPagePreviews,
+		CanChangeInfo:         p.CanChangeInfo,
+		CanInviteUsers:        p.CanInviteUsers,
+		CanPinMessages:        p.CanPinMessages,
+		CanManageTopics:       p.CanManageTopics,
+		CanEditTag:            p.CanEditTag,
+		CanReactToMessages:    p.CanReactToMessages,
+	}
+}
+
+// Restrict applies exactly the given permission set. A zero until means
 // "forever"; Telegram expects now+366d (or more) for that case.
-func (g *Gateway) Restrict(ctx context.Context, chatID, userID int64, until time.Time) error {
+func (g *Gateway) Restrict(ctx context.Context, chatID, userID int64, permissions domain.ChatPermissions, until time.Time) error {
 	now := time.Now()
 	if until.IsZero() || until.Before(now.Add(30*time.Second)) || until.After(now.Add(366*24*time.Hour)) {
 		until = now.Add(366 * 24 * time.Hour)
 	}
 	_, err := g.bot.RestrictChatMember(ctx, &bot.RestrictChatMemberParams{
-		ChatID:    chatID,
-		UserID:    userID,
-		UntilDate: int(until.Unix()),
-		Permissions: &models.ChatPermissions{
-			CanSendMessages: false,
-			// Every other can_* field stays false as well.
-		},
+		ChatID:      chatID,
+		UserID:      userID,
+		UntilDate:   int(until.Unix()),
+		Permissions: ptrPermissions(permissionsToTelegram(permissions)),
 	})
 	return err
 }
 
-// LiftRestrictions restores all permissions (used by /unmute). Telegram
-// requires an explicit restrictChatMember call with every can_* = true.
-func (g *Gateway) LiftRestrictions(ctx context.Context, chatID, userID int64) error {
-	_, err := g.bot.RestrictChatMember(ctx, &bot.RestrictChatMemberParams{
-		ChatID: chatID,
-		UserID: userID,
-		Permissions: &models.ChatPermissions{
-			CanSendMessages:       true,
-			CanSendAudios:         true,
-			CanSendDocuments:      true,
-			CanSendPhotos:         true,
-			CanSendVideos:         true,
-			CanSendVideoNotes:     true,
-			CanSendVoiceNotes:     true,
-			CanSendPolls:          true,
-			CanSendOtherMessages:  true,
-			CanAddWebPagePreviews: true,
-			CanChangeInfo:         true,
-			CanInviteUsers:        true,
-			CanPinMessages:        true,
-			CanManageTopics:       true,
-			CanEditTag:            true,
-			CanReactToMessages:    true,
-		},
+func ptrPermissions(p models.ChatPermissions) *models.ChatPermissions { return &p }
+
+// Ban excludes a user permanently and revokes their messages.
+func (g *Gateway) Ban(ctx context.Context, chatID, userID int64) error {
+	_, err := g.bot.BanChatMember(ctx, &bot.BanChatMemberParams{
+		ChatID: chatID, UserID: userID, RevokeMessages: true,
+	})
+	return err
+}
+
+// Unban lifts a chat ban without touching any other restrictions.
+func (g *Gateway) Unban(ctx context.Context, chatID, userID int64) error {
+	_, err := g.bot.UnbanChatMember(ctx, &bot.UnbanChatMemberParams{
+		ChatID: chatID, UserID: userID, OnlyIfBanned: true,
 	})
 	return err
 }

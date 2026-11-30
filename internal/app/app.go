@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 
 	"ssrpgtgbot/internal/config"
 	"ssrpgtgbot/internal/content"
@@ -20,6 +21,7 @@ import (
 	"ssrpgtgbot/internal/storage"
 	"ssrpgtgbot/internal/telegram"
 	"ssrpgtgbot/internal/telegram/handlers"
+	"ssrpgtgbot/internal/telegram/keyboard"
 	"ssrpgtgbot/internal/telegram/middleware"
 )
 
@@ -59,6 +61,10 @@ func Run() error {
 		logger.Info("expired mutes swept", slog.Int64("count", expired))
 	}
 
+	// The default handler needs the automoderation service, which in turn needs
+	// the gateway (and therefore the bot). Wire it through a deferred closure
+	// that is filled in right after construction, before polling starts.
+	var autoDefault bot.HandlerFunc
 	b, err := bot.New(cfg.BotToken,
 		bot.WithWorkers(4),
 		bot.WithMiddlewares(
@@ -67,7 +73,13 @@ func Run() error {
 			middleware.Idempotency(store.Write().Updates, logger),
 			middleware.CommandLog(logger, cfg.IsAdmin),
 		),
-		bot.WithDefaultHandler(telegram.DefaultHandler(logger)),
+		bot.WithDefaultHandler(func(ctx context.Context, botInstance *bot.Bot, u *models.Update) {
+			if autoDefault != nil {
+				autoDefault(ctx, botInstance, u)
+				return
+			}
+			logger.Debug("unhandled update", slog.Int64("update_id", u.ID))
+		}),
 		bot.WithErrorsHandler(telegram.ErrorsHandler(logger)),
 	)
 	if err != nil {
@@ -87,6 +99,17 @@ func Run() error {
 
 	moderation := service.NewModeration(modStore, gateway, service.NewRealClock(), texts,
 		cfg.Location(), cfg.IsAdmin)
+
+	clock := service.NewRealClock()
+	automodation := service.NewAutomoderation(
+		storage.NewUserStore(store), storage.NewEventStore(store), storage.NewRefStore(store),
+		gateway, clock, texts, cfg.RefCode(), cfg.Location(),
+		cfg.RefTextPerDay, cfg.RefPhotoPerDay, cfg.RefDedupEnabled,
+		time.Duration(cfg.RefDedupWindowHrs)*time.Hour,
+		keyboard.Welcome(contentData))
+	autoDefault = telegram.DefaultHandler(logger,
+		handlers.NewMembers(gateway, automodation, cfg),
+		handlers.RefFilter(automodation, cfg))
 
 	if err := telegram.Register(ctx, b, telegram.Deps{
 		Config:       cfg,

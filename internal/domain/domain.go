@@ -36,8 +36,54 @@ type ModRequest struct {
 	Actor       User
 	Target      User
 	MessageID   int
-	DurationRaw string // only the second word of /mute; empty = forever
+	DurationRaw string // leading duration words of /mute; empty = forever
 	Reason      string
+}
+
+// ChatPermissions mirrors Telegram's ChatPermissions. It is intentionally a
+// plain domain type so services can snapshot and restore the exact set of
+// rights a user had before a mute without importing the Telegram SDK.
+type ChatPermissions struct {
+	CanSendMessages       bool `json:"can_send_messages"`
+	CanSendAudios         bool `json:"can_send_audios"`
+	CanSendDocuments      bool `json:"can_send_documents"`
+	CanSendPhotos         bool `json:"can_send_photos"`
+	CanSendVideos         bool `json:"can_send_videos"`
+	CanSendVideoNotes     bool `json:"can_send_video_notes"`
+	CanSendVoiceNotes     bool `json:"can_send_voice_notes"`
+	CanSendPolls          bool `json:"can_send_polls"`
+	CanSendOtherMessages  bool `json:"can_send_other_messages"`
+	CanAddWebPagePreviews bool `json:"can_add_web_page_previews"`
+	CanChangeInfo         bool `json:"can_change_info"`
+	CanInviteUsers        bool `json:"can_invite_users"`
+	CanPinMessages        bool `json:"can_pin_messages"`
+	CanManageTopics       bool `json:"can_manage_topics"`
+	CanEditTag            bool `json:"can_edit_tag"`
+	CanReactToMessages    bool `json:"can_react_to_messages"`
+}
+
+// NoPermissions is the set used while muting: every can_* flag is false.
+func NoPermissions() ChatPermissions { return ChatPermissions{} }
+
+// Chat member statuses, same values as the Bot API uses.
+const (
+	ChatMemberTypeOwner         = "creator"
+	ChatMemberTypeAdministrator = "administrator"
+	ChatMemberTypeMember        = "member"
+	ChatMemberTypeRestricted    = "restricted"
+	ChatMemberTypeLeft          = "left"
+	ChatMemberTypeBanned        = "kicked"
+)
+
+// ChatMember is the part of Telegram's ChatMember that moderation needs.
+// Status is one of creator, administrator, member, restricted, left, kicked.
+type ChatMember struct {
+	User        User
+	Status      string
+	Permissions ChatPermissions
+	// Privileged is true for chat owners and administrators. Such users are
+	// never valid moderation targets.
+	Privileged bool
 }
 
 // Mute is the current moderation state for a user in a chat.
@@ -48,6 +94,9 @@ type Mute struct {
 	Reason    string
 	CreatedBy int64
 	CreatedAt time.Time
+	// Permissions is the snapshot of the user's rights taken immediately
+	// before the mute. Unmute restores exactly this set (never "all true").
+	Permissions *ChatPermissions
 }
 
 // RefPost is a message posted in the "ref codes" topic.

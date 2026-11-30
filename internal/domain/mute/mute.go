@@ -1,6 +1,6 @@
 // Package mute parses moderation durations. A duration is a sequence like
-// "1d2h30m" (also "д", "ч", "м"); an unparsable value means "forever", as in
-// the old bot.
+// "1d2h30m" (also "д", "ч", "м"), optionally split into words: "4h 40m" or
+// "2д 3h 47м". An unparsable value means "forever", as in the old bot.
 package mute
 
 import (
@@ -13,7 +13,11 @@ import (
 // maxDuration keeps a typo like "999999999d" from overflowing time.Time.
 const maxDuration = 366 * 24 * time.Hour
 
-var partRE = regexp.MustCompile(`(\d+)\s*([dhmдчм])`)
+var (
+	partRE  = regexp.MustCompile(`(?i)(\d+)\s*([dhmдчм])`)
+	tokenRE = regexp.MustCompile(`(?i)^\d+[dhmдчм](\d+[dhmдчм])*$`)
+	wordRE  = regexp.MustCompile(`(?i)^\d+[dhmдчм]$`)
+)
 
 // Result is the parsed duration. Valid is false for an empty or malformed
 // value; callers then mute forever.
@@ -25,7 +29,8 @@ type Result struct {
 
 // Parse parses raw into a duration. Suffixes are case-insensitive and may be
 // Russian or English; unrecognised parts are ignored. Composed values are
-// summed. A zero/overflowing result is treated as invalid.
+// summed. A zero/overflowing result is treated as invalid. Raw is normalised
+// to space-separated parts ("4h 40m"), which is what gets logged.
 func Parse(raw string) Result {
 	raw = strings.TrimSpace(raw)
 	r := Result{Raw: raw}
@@ -56,7 +61,31 @@ func Parse(raw string) Result {
 	}
 	r.Valid = true
 	r.Duration = total
+	r.Raw = Normalize(raw)
 	return r
+}
+
+// Normalize rewrites a duration using spaces between parts while preserving
+// the original suffix spelling and case: "1d2h30m" -> "1d 2h 30m",
+// "2д 3h 47м" stays as is.
+func Normalize(raw string) string {
+	parts := partRE.FindAllString(raw, -1)
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return strings.Join(parts, " ")
+}
+
+// TakeLeft consumes leading duration words from args (the command name must
+// already be removed). It returns the raw duration and the remaining words,
+// which are the moderation reason. Both "4h 40m" and "1d2h30m" are accepted;
+// a glued value counts as one word.
+func TakeLeft(args []string) (duration, reason string) {
+	i := 0
+	for i < len(args) && (wordRE.MatchString(args[i]) || tokenRE.MatchString(args[i])) {
+		i++
+	}
+	return strings.Join(args[:i], " "), strings.Join(args[i:], " ")
 }
 
 // Until converts the result to an absolute time. A nil result means a

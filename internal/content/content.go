@@ -65,7 +65,6 @@ type Texts struct {
 type Keyboard struct {
 	Rules string `yaml:"rules"`
 	Pin   string `yaml:"pin"`
-	Back  string `yaml:"back"`
 }
 
 // BotCommand is one entry of setMyCommands. Telegram only accepts lowercase
@@ -77,20 +76,32 @@ type BotCommand struct {
 
 // Moderation holds replies and log templates for moderation commands.
 type Moderation struct {
-	NoRights       string `yaml:"no_rights"`
-	NoTarget       string `yaml:"no_target"`
-	UnmuteNoTarget string `yaml:"unmute_no_target"`
-	MuteOK         string `yaml:"mute_ok"`
-	MuteFail       string `yaml:"mute_fail"`
-	UnmuteOK       string `yaml:"unmute_ok"`
-	UnmuteFail     string `yaml:"unmute_fail"`
-	MutesEmpty     string `yaml:"mutes_empty"`
-	MutesFail      string `yaml:"mutes_fail"`
-	MutesHeader    string `yaml:"mutes_header"`
-	MutesLine      string `yaml:"mutes_line"`
-	Forever        string `yaml:"forever"`
-	LogMute        string `yaml:"log_mute"`
-	LogUnmute      string `yaml:"log_unmute"`
+	NoRights         string `yaml:"no_rights"`
+	NoTarget         string `yaml:"no_target"`
+	UnmuteNoTarget   string `yaml:"unmute_no_target"`
+	BanNoTarget      string `yaml:"ban_no_target"`
+	UnbanNoTarget    string `yaml:"unban_no_target"`
+	TargetNotFound   string `yaml:"target_not_found"`
+	TargetNotAllowed string `yaml:"target_not_allowed"`
+	NotSpecified     string `yaml:"not_specified"`
+	RestoreFail      string `yaml:"restore_fail"`
+	MuteOK           string `yaml:"mute_ok"`
+	MuteFail         string `yaml:"mute_fail"`
+	UnmuteOK         string `yaml:"unmute_ok"`
+	UnmuteFail       string `yaml:"unmute_fail"`
+	BanOK            string `yaml:"ban_ok"`
+	BanFail          string `yaml:"ban_fail"`
+	UnbanOK          string `yaml:"unban_ok"`
+	UnbanFail        string `yaml:"unban_fail"`
+	MutesEmpty       string `yaml:"mutes_empty"`
+	MutesFail        string `yaml:"mutes_fail"`
+	MutesHeader      string `yaml:"mutes_header"`
+	MutesLine        string `yaml:"mutes_line"`
+	Forever          string `yaml:"forever"`
+	LogMute          string `yaml:"log_mute"`
+	LogUnmute        string `yaml:"log_unmute"`
+	LogBan           string `yaml:"log_ban"`
+	LogUnban         string `yaml:"log_unban"`
 }
 
 // Welcome and Ref are reserved for stage 4 but live here so all editable
@@ -104,6 +115,7 @@ type Welcome struct {
 
 type Ref struct {
 	DeletedBadCode string `yaml:"deleted_bad_code"`
+	QuotaExceeded  string `yaml:"quota_exceeded"`
 }
 
 var commandNameRE = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
@@ -146,7 +158,11 @@ func (c *Content) Validate() error {
 		"links.dysan_video": c.Links.DysanVideo, "links.lb": c.Links.LB,
 		"aac": c.AAC, "texts.rules_link": c.Texts.RulesLink,
 		"texts.frames_result": c.Texts.FramesResult,
-		"keyboard.rules":      c.Keyboard.Rules, "keyboard.back": c.Keyboard.Back,
+		"keyboard.rules":      c.Keyboard.Rules, "keyboard.pin": c.Keyboard.Pin,
+		"moderation.no_rights": c.Moderation.NoRights, "moderation.no_target": c.Moderation.NoTarget,
+		"moderation.log_mute": c.Moderation.LogMute, "moderation.log_unmute": c.Moderation.LogUnmute,
+		"moderation.log_ban": c.Moderation.LogBan, "moderation.log_unban": c.Moderation.LogUnban,
+		"ref.deleted_bad_code": c.Ref.DeletedBadCode, "ref.quota_exceeded": c.Ref.QuotaExceeded,
 	} {
 		if strings.TrimSpace(value) == "" {
 			problems = append(problems, name+" must not be empty")

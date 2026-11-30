@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"ssrpgtgbot/internal/config"
 	"ssrpgtgbot/internal/content"
 	"ssrpgtgbot/internal/domain"
 	"ssrpgtgbot/internal/domain/frames"
@@ -16,8 +16,10 @@ import (
 )
 
 type fakeSender struct {
-	sent   []domain.OutMessage
-	edited []string
+	sent     []domain.OutMessage
+	edited   []string
+	deleted  []int
+	resolved []string
 }
 
 func (f *fakeSender) Send(_ context.Context, m domain.OutMessage) (int, error) {
@@ -28,10 +30,23 @@ func (f *fakeSender) Edit(_ context.Context, _ int64, _ int, text string, _ *dom
 	f.edited = append(f.edited, text)
 	return nil
 }
-func (f *fakeSender) Delete(context.Context, int64, int) error                { return nil }
-func (f *fakeSender) Restrict(context.Context, int64, int64, time.Time) error { return nil }
-func (f *fakeSender) LiftRestrictions(context.Context, int64, int64) error    { return nil }
-func (f *fakeSender) AnswerCallback(context.Context, string, string) error    { return nil }
+func (f *fakeSender) Delete(_ context.Context, _ int64, id int) error {
+	f.deleted = append(f.deleted, id)
+	return nil
+}
+func (f *fakeSender) Member(_ context.Context, _ int64, identity string) (domain.ChatMember, error) {
+	f.resolved = append(f.resolved, identity)
+	return domain.ChatMember{
+		User:   domain.User{ID: 42, Username: strings.TrimPrefix(identity, "@")},
+		Status: domain.ChatMemberTypeMember,
+	}, nil
+}
+func (f *fakeSender) Restrict(context.Context, int64, int64, domain.ChatPermissions, time.Time) error {
+	return nil
+}
+func (f *fakeSender) Ban(context.Context, int64, int64) error              { return nil }
+func (f *fakeSender) Unban(context.Context, int64, int64) error            { return nil }
+func (f *fakeSender) AnswerCallback(context.Context, string, string) error { return nil }
 
 func testDeps(t *testing.T) (*service.Texts, *content.Content) {
 	t.Helper()
@@ -45,18 +60,97 @@ func testDeps(t *testing.T) (*service.Texts, *content.Content) {
 func textUpdate(text string) *models.Update {
 	return &models.Update{Message: &models.Message{
 		ID: 7, Chat: models.Chat{ID: -100}, Text: text,
+		From: &models.User{ID: 1, Username: "admin"},
 	}}
 }
 
-func TestRulesHandler(t *testing.T) {
+func TestRulesHandlerHasNoKeyboard(t *testing.T) {
 	s := &fakeSender{}
-	texts, c := testDeps(t)
-	Rules(s, texts, c)(context.Background(), nil, textUpdate("/rules"))
+	texts, _ := testDeps(t)
+	Rules(s, texts)(context.Background(), nil, textUpdate("/rules"))
 	if len(s.sent) != 1 || s.sent[0].Text != texts.RulesLink() {
 		t.Fatalf("sent = %+v", s.sent)
 	}
-	if got := s.sent[0].Keyboard.Rows[0][0].URL; got == "" {
-		t.Fatal("rules keyboard has no URL button")
+	if s.sent[0].Keyboard != nil {
+		t.Fatal("rules answer must not contain an inline keyboard")
+	}
+}
+
+func TestStartDeepLinkHasNoKeyboard(t *testing.T) {
+	s := &fakeSender{}
+	texts, _ := testDeps(t)
+	Start(s, texts)(context.Background(), nil, textUpdate("/start rule_2.1"))
+	if len(s.sent) != 1 || !strings.Contains(s.sent[0].Text, "NSFW") {
+		t.Fatalf("sent = %+v", s.sent)
+	}
+	if s.sent[0].Keyboard != nil {
+		t.Fatal("rule deep link must be plain text")
+	}
+}
+
+func TestBanRequiresAdminAtHandlerLevel(t *testing.T) {
+	s := &fakeSender{}
+	texts, _ := testDeps(t)
+	cfg := &config.Config{AdminIDs: []int64{1}}
+	u := textUpdate("/ban @bad spam")
+	u.Message.From.ID = 999
+	Ban(s, nil, cfg, texts)(context.Background(), nil, u)
+	if len(s.sent) != 1 || s.sent[0].Text != texts.NoRights() {
+		t.Fatalf("reply = %+v", s.sent)
+	}
+	if len(s.resolved) != 0 {
+		t.Fatalf("target must not be resolved for a non-admin: %v", s.resolved)
+	}
+}
+
+func TestTargetFromArgsByUsername(t *testing.T) {
+	s := &fakeSender{}
+	texts, _ := testDeps(t)
+	u := textUpdate("/ban @bad spam")
+	user, rest, ok := targetFromArgs(context.Background(), s, u.Message,
+		strings.Fields(commandArg(u.Message.Text)), texts.BanNoTarget(), texts)
+	if !ok || user.ID != 42 || user.Username != "bad" || strings.Join(rest, " ") != "spam" {
+		t.Fatalf("target=%+v rest=%v ok=%v", user, rest, ok)
+	}
+	if len(s.resolved) != 1 || s.resolved[0] != "@bad" {
+		t.Fatalf("resolved = %v", s.resolved)
+	}
+}
+
+func TestTargetFromArgsByID(t *testing.T) {
+	s := &fakeSender{}
+	texts, _ := testDeps(t)
+	u := textUpdate("/unban 123456")
+	user, rest, ok := targetFromArgs(context.Background(), s, u.Message,
+		strings.Fields(commandArg(u.Message.Text)), texts.UnbanNoTarget(), texts)
+	if !ok || user.ID != 42 || len(rest) != 0 {
+		t.Fatalf("target=%+v rest=%v ok=%v", user, rest, ok)
+	}
+	if len(s.resolved) != 1 || s.resolved[0] != "123456" {
+		t.Fatalf("resolved = %v", s.resolved)
+	}
+}
+
+func TestTranslateHandler(t *testing.T) {
+	s := &fakeSender{}
+	u := textUpdate("/translate")
+	u.Message.ReplyToMessage = &models.Message{
+		ID: 5, Text: "Ghbdtn", From: &models.User{ID: 2, Username: "friend"},
+	}
+	Translate(s)(context.Background(), nil, u)
+	if len(s.sent) != 1 || s.sent[0].Text != "привет" || s.sent[0].ReplyToMessageID != 5 {
+		t.Fatalf("sent = %+v", s.sent)
+	}
+	if len(s.deleted) != 0 {
+		t.Fatalf("command message must stay: %v", s.deleted)
+	}
+}
+
+func TestTranslateWithoutReplyIsDeleted(t *testing.T) {
+	s := &fakeSender{}
+	Translate(s)(context.Background(), nil, textUpdate("/translate"))
+	if len(s.sent) != 0 || len(s.deleted) != 1 || s.deleted[0] != 7 {
+		t.Fatalf("sent=%+v deleted=%v", s.sent, s.deleted)
 	}
 }
 
@@ -68,34 +162,6 @@ func TestFramesHandlerWithReply(t *testing.T) {
 	Frames(s, frames.NewAlbumBuffer(time.Hour, time.Hour, func(context.Context, []frames.Item) {}), texts)(context.Background(), nil, u)
 	if len(s.sent) != 1 || s.sent[0].Text != "2250 кадров" {
 		t.Fatalf("sent = %+v", s.sent)
-	}
-}
-
-func TestStartDeepLinkHandler(t *testing.T) {
-	s := &fakeSender{}
-	texts, c := testDeps(t)
-	Start(s, texts, c)(context.Background(), nil, textUpdate("/start rule_2.1"))
-	if len(s.sent) != 1 || !strings.Contains(s.sent[0].Text, "NSFW") {
-		t.Fatalf("sent = %+v", s.sent)
-	}
-	if s.sent[0].Keyboard == nil {
-		t.Fatal("rule deep link must include navigation keyboard")
-	}
-}
-
-func TestRuleCallbackEditsMessage(t *testing.T) {
-	s := &fakeSender{}
-	texts, c := testDeps(t)
-	u := &models.Update{CallbackQuery: &models.CallbackQuery{
-		ID:   "cb",
-		Data: "rule:1.2",
-		Message: models.MaybeInaccessibleMessage{
-			Message: &models.Message{ID: 9, Chat: models.Chat{ID: -100}},
-		},
-	}}
-	RuleCallback(s, texts, c)(context.Background(), &bot.Bot{}, u)
-	if len(s.edited) != 1 || s.edited[0] != "Без конфликтов!" {
-		t.Fatalf("edited = %v", s.edited)
 	}
 }
 

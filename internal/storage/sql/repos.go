@@ -118,21 +118,59 @@ func (r *ModRepo) UpsertMute(ctx context.Context, m domain.Mute) error {
 	if m.CreatedAt.IsZero() {
 		m.CreatedAt = time.Now()
 	}
+	var permissions any
+	if m.Permissions != nil {
+		raw, err := json.Marshal(m.Permissions)
+		if err != nil {
+			return err
+		}
+		permissions = string(raw)
+	}
 	_, err := r.q.ExecContext(ctx, `
-INSERT INTO mutes (chat_id, user_id, until_date, reason, created_by, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO mutes (chat_id, user_id, until_date, reason, created_by, created_at, permissions)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (chat_id, user_id) DO UPDATE SET
     until_date = excluded.until_date,
     reason = excluded.reason,
     created_by = excluded.created_by,
-    created_at = excluded.created_at`,
-		m.ChatID, m.UserID, tsPtr(m.Until), nullString(m.Reason), m.CreatedBy, ts(m.CreatedAt))
+    created_at = excluded.created_at,
+    permissions = excluded.permissions`,
+		m.ChatID, m.UserID, tsPtr(m.Until), nullString(m.Reason), m.CreatedBy, ts(m.CreatedAt), permissions)
 	return err
+}
+
+const muteColumns = `chat_id, user_id, until_date, reason, created_by, created_at, permissions`
+
+type rowScanner interface{ Scan(dest ...any) error }
+
+func scanMute(row rowScanner) (domain.Mute, error) {
+	var (
+		m                        domain.Mute
+		until, reason, permsJSON sql.NullString
+		createdAt                string
+	)
+	if err := row.Scan(&m.ChatID, &m.UserID, &until, &reason, &m.CreatedBy, &createdAt, &permsJSON); err != nil {
+		return domain.Mute{}, err
+	}
+	if until.Valid {
+		t := parseTS(until.String)
+		m.Until = &t
+	}
+	if permsJSON.Valid {
+		var perms domain.ChatPermissions
+		if err := json.Unmarshal([]byte(permsJSON.String), &perms); err != nil {
+			return domain.Mute{}, err
+		}
+		m.Permissions = &perms
+	}
+	m.Reason = reason.String
+	m.CreatedAt = parseTS(createdAt)
+	return m, nil
 }
 
 func (r *ModRepo) ActiveMutes(ctx context.Context, chatID int64) ([]domain.Mute, error) {
 	rows, err := r.q.QueryContext(ctx, `
-SELECT chat_id, user_id, until_date, reason, created_by, created_at
+SELECT `+muteColumns+`
 FROM mutes
 WHERE chat_id = ? AND (until_date IS NULL OR until_date > ?)
 ORDER BY created_at DESC`, chatID, ts(time.Now()))
@@ -143,23 +181,23 @@ ORDER BY created_at DESC`, chatID, ts(time.Now()))
 
 	var out []domain.Mute
 	for rows.Next() {
-		var (
-			m             domain.Mute
-			until, reason sql.NullString
-			createdAt     string
-		)
-		if err := rows.Scan(&m.ChatID, &m.UserID, &until, &reason, &m.CreatedBy, &createdAt); err != nil {
+		m, err := scanMute(rows)
+		if err != nil {
 			return nil, err
 		}
-		if until.Valid {
-			t := parseTS(until.String)
-			m.Until = &t
-		}
-		m.Reason = reason.String
-		m.CreatedAt = parseTS(createdAt)
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// GetMute returns the current mute for a user. A missing row is not an error.
+func (r *ModRepo) GetMute(ctx context.Context, chatID, userID int64) (domain.Mute, error) {
+	m, err := scanMute(r.q.QueryRowContext(ctx, `
+SELECT `+muteColumns+` FROM mutes WHERE chat_id = ? AND user_id = ?`, chatID, userID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Mute{}, nil
+	}
+	return m, err
 }
 
 // DeleteMute removes the current mute of a user in a chat.
@@ -184,23 +222,33 @@ type RefRepo struct{ q Querier }
 
 func NewRefRepo(q Querier) *RefRepo { return &RefRepo{q: q} }
 
-func (r *RefRepo) Claim(ctx context.Context, p domain.RefPost) (bool, error) {
+// Claim records an allowed post unless the per-day quota for this content
+// kind is already exhausted. Must run inside InTx so counting and inserting
+// are atomic with respect to other workers.
+func (r *RefRepo) Claim(ctx context.Context, p domain.RefPost, limit int) (bool, error) {
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = time.Now()
 	}
-	res, err := r.q.ExecContext(ctx, `
-INSERT INTO ref_posts
-    (chat_id, thread_id, user_id, message_id, media_group_id, kind, code, content_hash, day, status)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (user_id, day, kind) DO NOTHING`,
-		p.ChatID, p.ThreadID, p.UserID, p.MessageID, nullString(p.MediaGroupID),
-		p.Kind, nullString(p.Code), nullString(p.ContentHash),
-		p.Day.UTC().Format(dayLayout), p.Status)
-	if err != nil {
+	if limit <= 0 {
+		return false, nil
+	}
+	day := p.Day.Format(dayLayout) // local calendar day, not UTC
+	var used int
+	if err := r.q.QueryRowContext(ctx, `
+SELECT COUNT(*) FROM ref_posts WHERE user_id = ? AND day = ? AND kind = ?`,
+		p.UserID, day, p.Kind).Scan(&used); err != nil {
 		return false, err
 	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	if used >= limit {
+		return false, nil
+	}
+	_, err := r.q.ExecContext(ctx, `
+INSERT INTO ref_posts
+    (chat_id, thread_id, user_id, message_id, media_group_id, kind, code, content_hash, day, status)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ChatID, p.ThreadID, p.UserID, p.MessageID, nullString(p.MediaGroupID),
+		p.Kind, nullString(p.Code), nullString(p.ContentHash), day, p.Status)
+	return err == nil, err
 }
 
 func (r *RefRepo) RecentByHash(ctx context.Context, hash string, since time.Time) ([]domain.RefPost, error) {
@@ -222,7 +270,7 @@ SELECT id, chat_id, thread_id, user_id, message_id, media_group_id, kind, code,
        content_hash, day, status, created_at
 FROM ref_posts
 WHERE user_id = ? AND day = ?
-ORDER BY created_at DESC`, userID, day.UTC().Format(dayLayout))
+ORDER BY created_at DESC`, userID, day.Format(dayLayout))
 	if err != nil {
 		return nil, err
 	}

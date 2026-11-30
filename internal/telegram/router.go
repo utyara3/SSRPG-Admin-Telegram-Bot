@@ -42,11 +42,11 @@ func Register(ctx context.Context, b *bot.Bot, d Deps) error {
 		b.RegisterHandlerRegexp(typ, re, handler)
 	}
 
-	h("start", bot.HandlerTypeMessageText, handlers.Start(d.Sender, texts, d.Content))
+	h("start", bot.HandlerTypeMessageText, handlers.Start(d.Sender, texts))
 	h("help", bot.HandlerTypeMessageText, handlers.TextReply(d.Sender, texts.Help()))
 	h("ping", bot.HandlerTypeMessageText, handlers.Ping(d.Sender, d.Health))
 
-	rules := handlers.Rules(d.Sender, texts, d.Content)
+	rules := handlers.Rules(d.Sender, texts)
 	h("rules", bot.HandlerTypeMessageText, rules)
 	alias("правила", bot.HandlerTypeMessageText, rules)
 
@@ -72,6 +72,10 @@ func Register(ctx context.Context, b *bot.Bot, d Deps) error {
 	alias("кадры", bot.HandlerTypeMessageText, framesHandler)
 	alias("кадры", bot.HandlerTypePhotoCaption, framesHandler)
 
+	translate := handlers.Translate(d.Sender)
+	h("translate", bot.HandlerTypeMessageText, translate)
+	alias("перевод", bot.HandlerTypeMessageText, translate)
+
 	mute := handlers.Mute(d.Sender, d.Moderation, d.Config, texts)
 	h("mute", bot.HandlerTypeMessageText, mute)
 	alias("мут", bot.HandlerTypeMessageText, mute)
@@ -84,10 +88,13 @@ func Register(ctx context.Context, b *bot.Bot, d Deps) error {
 	h("mutes", bot.HandlerTypeMessageText, mutes)
 	alias("муты", bot.HandlerTypeMessageText, mutes)
 
-	b.RegisterHandler(bot.HandlerTypeCallbackQueryData, "rule:", bot.MatchTypePrefix,
-		handlers.RuleCallback(d.Sender, texts, d.Content))
-	b.RegisterHandler(bot.HandlerTypeCallbackQueryData, "rules:list", bot.MatchTypeExact,
-		handlers.RulesListCallback(d.Sender, texts, d.Content))
+	ban := handlers.Ban(d.Sender, d.Moderation, d.Config, texts)
+	h("ban", bot.HandlerTypeMessageText, ban)
+	alias("бан", bot.HandlerTypeMessageText, ban)
+
+	unban := handlers.Unban(d.Sender, d.Moderation, d.Config, texts)
+	h("unban", bot.HandlerTypeMessageText, unban)
+	alias("разбан", bot.HandlerTypeMessageText, unban)
 
 	commands := make([]models.BotCommand, 0, len(d.Content.Commands))
 	for _, cmd := range d.Content.Commands {
@@ -97,11 +104,15 @@ func Register(ctx context.Context, b *bot.Bot, d Deps) error {
 	return err
 }
 
-// DefaultHandler replaces the library's noisy default (which logs whole
-// updates) with a debug-level trace. Automoderation handlers land here in
-// later stages.
-func DefaultHandler(logger *slog.Logger) bot.HandlerFunc {
-	return func(ctx context.Context, _ *bot.Bot, u *models.Update) {
+// DefaultHandler runs the automoderation filters (welcome, ref topic) and
+// replaces the library's noisy default with a debug-level trace.
+func DefaultHandler(logger *slog.Logger, extra ...bot.HandlerFunc) bot.HandlerFunc {
+	return func(ctx context.Context, b *bot.Bot, u *models.Update) {
+		for _, h := range extra {
+			if h != nil {
+				h(ctx, b, u)
+			}
+		}
 		logger.Debug("unhandled update", slog.Int64("update_id", u.ID))
 	}
 }
