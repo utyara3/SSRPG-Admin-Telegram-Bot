@@ -135,6 +135,10 @@ func (m *Moderation) Mute(ctx context.Context, r domain.ModRequest) {
 		return
 	}
 	parsed := mute.Parse(r.DurationRaw)
+	member, ok := m.resolveTarget(ctx, &r, false)
+	if !ok {
+		return
+	}
 	logger := m.logger(ctx).With(
 		slog.Int64("chat_id", r.ChatID),
 		slog.Int64("user_id", r.Target.ID),
@@ -142,10 +146,6 @@ func (m *Moderation) Mute(ctx context.Context, r domain.ModRequest) {
 		slog.String("duration_raw", parsed.Raw))
 	if !parsed.Valid {
 		logger.Warn("invalid mute duration, muting forever", slog.String("duration", r.DurationRaw))
-	}
-	member, ok := m.resolveTarget(ctx, &r, false)
-	if !ok {
-		return
 	}
 
 	unlock := m.lock(r)
