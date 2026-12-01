@@ -94,6 +94,7 @@ type Moderation struct {
 	BanFail          string `yaml:"ban_fail"`
 	UnbanOK          string `yaml:"unban_ok"`
 	UnbanFail        string `yaml:"unban_fail"`
+	UnbanRestoreFail string `yaml:"unban_restore_fail"`
 	MutesEmpty       string `yaml:"mutes_empty"`
 	MutesFail        string `yaml:"mutes_fail"`
 	MutesHeader      string `yaml:"mutes_header"`
@@ -196,7 +197,8 @@ func (c *Content) Validate() error {
 		"keyboard.rules":      c.Keyboard.Rules, "keyboard.pin": c.Keyboard.Pin,
 		"moderation.no_rights": c.Moderation.NoRights, "moderation.no_target": c.Moderation.NoTarget,
 		"moderation.log_mute": c.Moderation.LogMute, "moderation.log_unmute": c.Moderation.LogUnmute,
-		"moderation.log_ban": c.Moderation.LogBan, "moderation.log_unban": c.Moderation.LogUnban,
+		"moderation.unban_restore_fail": c.Moderation.UnbanRestoreFail,
+		"moderation.log_ban":            c.Moderation.LogBan, "moderation.log_unban": c.Moderation.LogUnban,
 		"ref.deleted_bad_code": c.Ref.DeletedBadCode, "ref.quota_exceeded": c.Ref.QuotaExceeded,
 		"admin.no_rights": c.Admin.NoRights, "admin.fail": c.Admin.Fail,
 		"admin.export_fail": c.Admin.ExportFail, "admin.settings_fail": c.Admin.SettingsFail,

@@ -411,7 +411,7 @@ func (s *Store) InTx(ctx context.Context, fn func(r Repositories) error) (err er
 - Две проверки прав (хендлер + use-case), RU-алиасы `/мут`, `/размут`, `/муты`, `/бан`, `/разбан`. Цель — reply, `@username` или числовой ID (`getChatMember` через `getChat("@name")`); админы, боты и сам автор не могут быть целью.
 - Парсер длительности (`internal/domain/mute`): `(\d+)\s*([dhmдчм])`, составные `1d2h30m` и слова `4h 40m`, `2д 3h 47м`; невалидное/нулевое → навсегда + warning. Ведущие слова — длительность, остальное — причина; в лог пишется нормализованное значение с пробелами.
 - Перед мутом снимается снимок прав через `getChatMember` и сохраняется JSON в `mutes.permissions`. `restrictChatMember` при муте выставляет все `can_* = false`; `/unmute` применяет **только снимок**, не выдавая прав свыше. Permanent mute = `until_date = now+366d` в API, `NULL` в БД; без снимка API не вызывается.
-- `/ban`: `banChatMember` с `revoke_messages=true`; `/unban`: `unbanChatMember` с `only_if_banned=true`. Причина бана/анбана попадает в аудит и лог-топик.
+- `/ban`: `banChatMember` с `revoke_messages=true` + снимок прав в `bans.permissions`; `/unban`: `unbanChatMember` с `only_if_banned=true` и Restore через `restrictChatMember` снимком (иначе Telegram выдаёт дефолтные права). Причина бана/анбана попадает в аудит и лог-топик.
 - Аудит (включая `unban`) и `mutes` — в одной транзакции `InTx`; лок по `chatID:userID` через `keyedlock` (§7.2); просроченные муты чистятся при старте.
 - Все тексты ответов и лог-шаблонов — в `configs/content.yml` (`moderation.*`).
 

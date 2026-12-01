@@ -100,6 +100,18 @@ type Mute struct {
 	Permissions *ChatPermissions `json:"permissions,omitempty"`
 }
 
+// Ban is the stored state of a ban: the rights snapshot taken immediately
+// before banning, restored verbatim by /unban. Permissions is nil when the
+// previous chat member status did not expose any rights (e.g. an old ban).
+type Ban struct {
+	ChatID      int64            `json:"chat_id"`
+	UserID      int64            `json:"user_id"`
+	Reason      string           `json:"reason"`
+	CreatedBy   int64            `json:"created_by"`
+	CreatedAt   time.Time        `json:"created_at"`
+	Permissions *ChatPermissions `json:"permissions,omitempty"`
+}
+
 // RefPost is a message posted in the "ref codes" topic.
 type RefPost struct {
 	ID           int64     `json:"id"`

@@ -47,7 +47,7 @@ func (m *ModerationStore) ApplyUnmute(ctx context.Context, a domain.ModAction, a
 	})
 }
 
-func (m *ModerationStore) ApplyBan(ctx context.Context, a domain.ModAction, actor, target domain.User) error {
+func (m *ModerationStore) ApplyBan(ctx context.Context, a domain.ModAction, ban domain.Ban, actor, target domain.User) error {
 	return m.store.InTx(ctx, func(r Repositories) error {
 		if err := r.Users.Upsert(ctx, actor); err != nil {
 			return err
@@ -55,16 +55,36 @@ func (m *ModerationStore) ApplyBan(ctx context.Context, a domain.ModAction, acto
 		if err := r.Users.Upsert(ctx, target); err != nil {
 			return err
 		}
-		return r.Moderation.RecordAction(ctx, a)
+		if err := r.Moderation.RecordAction(ctx, a); err != nil {
+			return err
+		}
+		return r.Moderation.UpsertBan(ctx, ban)
 	})
 }
 
 func (m *ModerationStore) ApplyUnban(ctx context.Context, a domain.ModAction, actor, target domain.User) error {
-	return m.ApplyBan(ctx, a, actor, target) // same audit-only transaction
+	return m.store.InTx(ctx, func(r Repositories) error {
+		if err := r.Users.Upsert(ctx, actor); err != nil {
+			return err
+		}
+		if err := r.Users.Upsert(ctx, target); err != nil {
+			return err
+		}
+		if err := r.Moderation.DeleteBan(ctx, a.ChatID, a.UserID); err != nil {
+			return err
+		}
+		return r.Moderation.RecordAction(ctx, a)
+	})
 }
 
 func (m *ModerationStore) GetMute(ctx context.Context, chatID, userID int64) (domain.Mute, error) {
 	return m.store.Read().Moderation.GetMute(ctx, chatID, userID)
+}
+
+// GetBan returns the pre-ban rights snapshot; a legacy ban without one yields
+// a zero value instead of an error.
+func (m *ModerationStore) GetBan(ctx context.Context, chatID, userID int64) (domain.Ban, error) {
+	return m.store.Read().Moderation.GetBan(ctx, chatID, userID)
 }
 
 func (m *ModerationStore) ActiveMutes(ctx context.Context, chatID int64) ([]domain.Mute, error) {

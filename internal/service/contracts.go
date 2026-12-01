@@ -35,9 +35,10 @@ type Users interface {
 type ModerationStore interface {
 	ApplyMute(ctx context.Context, a domain.ModAction, m domain.Mute, actor, target domain.User) error
 	ApplyUnmute(ctx context.Context, a domain.ModAction, actor, target domain.User) error
-	ApplyBan(ctx context.Context, a domain.ModAction, actor, target domain.User) error
+	ApplyBan(ctx context.Context, a domain.ModAction, ban domain.Ban, actor, target domain.User) error
 	ApplyUnban(ctx context.Context, a domain.ModAction, actor, target domain.User) error
 	GetMute(ctx context.Context, chatID, userID int64) (domain.Mute, error)
+	GetBan(ctx context.Context, chatID, userID int64) (domain.Ban, error)
 	ActiveMutes(ctx context.Context, chatID int64) ([]domain.Mute, error)
 	ExpireMutes(ctx context.Context, before time.Time) (int64, error)
 }

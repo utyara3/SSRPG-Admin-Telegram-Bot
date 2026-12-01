@@ -250,7 +250,21 @@ func (m *Moderation) Unmute(ctx context.Context, r domain.ModRequest) {
 	m.reply(ctx, r, m.texts.UnmuteOK(target))
 }
 
-// Ban excludes a user permanently (with message revocation).
+// permissionSnapshot returns the rights Telegram exposed for a chat member.
+// Only "member" (chat defaults) and "restricted" carry a ChatPermissions
+// object; a user who already left or is banned has none to save.
+func permissionSnapshot(member domain.ChatMember) *domain.ChatPermissions {
+	switch member.Status {
+	case domain.ChatMemberTypeMember, domain.ChatMemberTypeRestricted:
+		permissions := member.Permissions
+		return &permissions
+	default:
+		return nil
+	}
+}
+
+// Ban excludes a user permanently (with message revocation). Like a mute, it
+// first snapshots the user's rights so /unban can restore them verbatim.
 func (m *Moderation) Ban(ctx context.Context, r domain.ModRequest) {
 	if m.deny(ctx, r, "ban") {
 		return
@@ -259,7 +273,8 @@ func (m *Moderation) Ban(ctx context.Context, r domain.ModRequest) {
 		slog.Int64("chat_id", r.ChatID),
 		slog.Int64("user_id", r.Target.ID),
 		slog.Int64("actor_id", r.Actor.ID))
-	if _, ok := m.resolveTarget(ctx, &r, true); !ok {
+	member, ok := m.resolveTarget(ctx, &r, true)
+	if !ok {
 		return
 	}
 
@@ -271,12 +286,18 @@ func (m *Moderation) Ban(ctx context.Context, r domain.ModRequest) {
 		m.reply(ctx, r, m.texts.BanFail())
 		return
 	}
+	now := m.clock.Now()
 	action := domain.ModAction{
 		ChatID: r.ChatID, UserID: r.Target.ID, ActorID: r.Actor.ID,
 		Action: "ban", Reason: r.Reason, MessageID: r.MessageID,
-		CreatedAt: m.clock.Now(),
+		CreatedAt: now,
 	}
-	if err := m.store.ApplyBan(ctx, action, r.Actor, r.Target); err != nil {
+	state := domain.Ban{
+		ChatID: r.ChatID, UserID: r.Target.ID, Reason: r.Reason,
+		CreatedBy: r.Actor.ID, CreatedAt: now,
+		Permissions: permissionSnapshot(member),
+	}
+	if err := m.store.ApplyBan(ctx, action, state, r.Actor, r.Target); err != nil {
 		logger.Error("ban: persist failed", slog.Any("err", err))
 		m.reply(ctx, r, m.texts.BanFail())
 		return
@@ -292,7 +313,9 @@ func (m *Moderation) Ban(ctx context.Context, r domain.ModRequest) {
 	m.reply(ctx, r, m.texts.BanOK(target))
 }
 
-// Unban lifts a ban. It never changes other restrictions of the user.
+// Unban lifts a ban and restores exactly the rights snapshotted before it.
+// Telegram's unbanChatMember may otherwise leave the user with default rights,
+// granting permissions they did not have before the ban.
 func (m *Moderation) Unban(ctx context.Context, r domain.ModRequest) {
 	if m.deny(ctx, r, "unban") {
 		return
@@ -308,11 +331,34 @@ func (m *Moderation) Unban(ctx context.Context, r domain.ModRequest) {
 	unlock := m.lock(r)
 	defer unlock()
 
+	state, err := m.store.GetBan(ctx, r.ChatID, r.Target.ID)
+	if err != nil {
+		logger.Error("unban: read state failed", slog.Any("err", err))
+		m.reply(ctx, r, m.texts.UnbanFail())
+		return
+	}
 	if err := m.sender.Unban(ctx, r.ChatID, r.Target.ID); err != nil {
 		logger.Error("unban: API failed", slog.Any("err", err))
 		m.reply(ctx, r, m.texts.UnbanFail())
 		return
 	}
+
+	// The ban is already lifted, so a failed restore cannot be rolled back;
+	// log it and tell the admin instead of pretending everything is exact.
+	restoreFailed := false
+	switch {
+	case state.Permissions != nil:
+		if err := m.sender.Restrict(ctx, r.ChatID, r.Target.ID, *state.Permissions, time.Time{}); err != nil {
+			logger.Error("unban: restore permissions failed", slog.Any("err", err))
+			restoreFailed = true
+		} else {
+			logger.Info("unban applied (original permissions restored)")
+		}
+	default:
+		// Legacy ban without a snapshot: never guess all-rights=true.
+		logger.Warn("unban: no saved permissions snapshot, Telegram defaults apply")
+	}
+
 	action := domain.ModAction{
 		ChatID: r.ChatID, UserID: r.Target.ID, ActorID: r.Actor.ID,
 		Action: "unban", Reason: r.Reason, MessageID: r.MessageID,
@@ -330,6 +376,10 @@ func (m *Moderation) Unban(ctx context.Context, r domain.ModRequest) {
 		slog.Int64("user_id", r.Target.ID),
 		slog.Int64("actor_id", r.Actor.ID),
 		slog.String("reason", r.Reason))
+	if restoreFailed {
+		m.reply(ctx, r, m.texts.UnbanRestoreFail())
+		return
+	}
 	logger.Info("unban applied")
 	m.reply(ctx, r, m.texts.UnbanOK(target))
 }

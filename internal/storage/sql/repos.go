@@ -233,6 +233,73 @@ WHERE until_date IS NOT NULL AND until_date <= ?`, ts(before))
 	return res.RowsAffected()
 }
 
+// UpsertBan saves the rights snapshot taken before a ban. A nil snapshot
+// keeps an earlier one: re-banning an already banned user must not lose the
+// permissions captured when they were still a chat member.
+func (r *ModRepo) UpsertBan(ctx context.Context, b domain.Ban) error {
+	if b.CreatedAt.IsZero() {
+		b.CreatedAt = time.Now()
+	}
+	var permissions any
+	if b.Permissions != nil {
+		raw, err := json.Marshal(b.Permissions)
+		if err != nil {
+			return err
+		}
+		permissions = string(raw)
+	}
+	_, err := r.q.ExecContext(ctx, `
+INSERT INTO bans (chat_id, user_id, permissions, reason, created_by, created_at)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (chat_id, user_id) DO UPDATE SET
+    permissions = COALESCE(excluded.permissions, bans.permissions),
+    reason = excluded.reason,
+    created_by = excluded.created_by,
+    created_at = excluded.created_at`,
+		b.ChatID, b.UserID, permissions, nullString(b.Reason), b.CreatedBy, ts(b.CreatedAt))
+	return err
+}
+
+const banColumns = `chat_id, user_id, permissions, reason, created_by, created_at`
+
+func scanBan(row rowScanner) (domain.Ban, error) {
+	var (
+		b                 domain.Ban
+		reason, permsJSON sql.NullString
+		createdAt         string
+	)
+	if err := row.Scan(&b.ChatID, &b.UserID, &permsJSON, &reason, &b.CreatedBy, &createdAt); err != nil {
+		return domain.Ban{}, err
+	}
+	if permsJSON.Valid {
+		var perms domain.ChatPermissions
+		if err := json.Unmarshal([]byte(permsJSON.String), &perms); err != nil {
+			return domain.Ban{}, err
+		}
+		b.Permissions = &perms
+	}
+	b.Reason = reason.String
+	b.CreatedAt = parseTS(createdAt)
+	return b, nil
+}
+
+// GetBan returns the stored pre-ban rights snapshot, if any. A missing row
+// (a ban from an older version) is not an error.
+func (r *ModRepo) GetBan(ctx context.Context, chatID, userID int64) (domain.Ban, error) {
+	b, err := scanBan(r.q.QueryRowContext(ctx, `
+SELECT `+banColumns+` FROM bans WHERE chat_id = ? AND user_id = ?`, chatID, userID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Ban{}, nil
+	}
+	return b, err
+}
+
+// DeleteBan removes the stored snapshot once the user is unbanned.
+func (r *ModRepo) DeleteBan(ctx context.Context, chatID, userID int64) error {
+	_, err := r.q.ExecContext(ctx, `DELETE FROM bans WHERE chat_id = ? AND user_id = ?`, chatID, userID)
+	return err
+}
+
 // RefRepo enforces the per-user/per-day referral quota.
 type RefRepo struct{ q Querier }
 
