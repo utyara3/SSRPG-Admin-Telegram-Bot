@@ -63,6 +63,7 @@ type Snapshot struct {
 	Users             []User            `json:"users"`
 	ModerationActions []ModAction       `json:"moderation_actions"`
 	Mutes             []Mute            `json:"mutes"`
+	Bans              []Ban             `json:"bans"`
 	RefPosts          []RefPost         `json:"ref_posts"`
 	Events            []Event           `json:"events"`
 	Settings          map[string]string `json:"settings"`

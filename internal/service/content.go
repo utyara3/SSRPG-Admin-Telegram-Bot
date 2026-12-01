@@ -108,6 +108,7 @@ func (t *Texts) MuteFail() string         { return t.c.Moderation.MuteFail }
 func (t *Texts) UnmuteFail() string       { return t.c.Moderation.UnmuteFail }
 func (t *Texts) BanFail() string          { return t.c.Moderation.BanFail }
 func (t *Texts) UnbanFail() string        { return t.c.Moderation.UnbanFail }
+func (t *Texts) UnbanRestoreFail() string { return t.c.Moderation.UnbanRestoreFail }
 func (t *Texts) MutesEmpty() string       { return t.c.Moderation.MutesEmpty }
 func (t *Texts) MutesFail() string        { return t.c.Moderation.MutesFail }
 func (t *Texts) MutesHeader() string      { return t.c.Moderation.MutesHeader }

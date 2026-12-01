@@ -19,6 +19,7 @@ type fakeModStore struct {
 	unmuteActions []domain.ModAction
 	banActions    []domain.ModAction
 	unbanActions  []domain.ModAction
+	banStates     []domain.Ban
 	listed        int
 }
 
@@ -32,8 +33,9 @@ func (f *fakeModStore) ApplyUnmute(_ context.Context, a domain.ModAction, _, _ d
 	f.mutes = nil
 	return nil
 }
-func (f *fakeModStore) ApplyBan(_ context.Context, a domain.ModAction, _, _ domain.User) error {
+func (f *fakeModStore) ApplyBan(_ context.Context, a domain.ModAction, b domain.Ban, _, _ domain.User) error {
 	f.banActions = append(f.banActions, a)
+	f.banStates = append(f.banStates, b)
 	return nil
 }
 func (f *fakeModStore) ApplyUnban(_ context.Context, a domain.ModAction, _, _ domain.User) error {
@@ -47,6 +49,14 @@ func (f *fakeModStore) GetMute(_ context.Context, chatID, userID int64) (domain.
 		}
 	}
 	return domain.Mute{}, nil
+}
+func (f *fakeModStore) GetBan(_ context.Context, chatID, userID int64) (domain.Ban, error) {
+	for _, b := range f.banStates {
+		if b.ChatID == chatID && b.UserID == userID {
+			return b, nil
+		}
+	}
+	return domain.Ban{}, nil
 }
 func (f *fakeModStore) ActiveMutes(context.Context, int64) ([]domain.Mute, error) {
 	return f.mutes, nil
@@ -214,6 +224,50 @@ func TestBanAndUnban(t *testing.T) {
 	}
 	if len(store.unbanActions) != 1 {
 		t.Fatalf("unban audit = %+v", store.unbanActions)
+	}
+}
+
+func TestBanSnapshotsPermissionsAndUnbanRestoresThem(t *testing.T) {
+	mod, store, sender := moderationFixture()
+	r := modReq()
+	r.Reason = "raid"
+	mod.Ban(context.Background(), r)
+
+	if len(store.banStates) != 1 || store.banStates[0].Permissions == nil ||
+		*store.banStates[0].Permissions != originalPermissions {
+		t.Fatalf("ban snapshot = %+v", store.banStates)
+	}
+
+	// Telegram may drop the old restrictions when unbanning; the use-case must
+	// apply the saved snapshot right after the unban API call.
+	sender.applied = nil
+	sender.restrictedUntil = nil
+	mod.Unban(context.Background(), r)
+
+	if len(sender.unbanned) != 1 || sender.unbanned[0] != 2 {
+		t.Fatalf("unban calls = %v", sender.unbanned)
+	}
+	if len(sender.applied) != 1 || sender.applied[0] != originalPermissions {
+		t.Fatalf("restored permissions = %+v", sender.applied)
+	}
+	if len(sender.restrictedUntil) != 1 || !sender.restrictedUntil[0].IsZero() {
+		t.Fatalf("restore must not set a deadline: %v", sender.restrictedUntil)
+	}
+}
+
+func TestUnbanWithoutSnapshotDoesNotGuessRights(t *testing.T) {
+	mod, store, sender := moderationFixture()
+	r := modReq()
+	// A ban from an older version: audit exists, no saved permissions.
+	store.banActions = append(store.banActions, domain.ModAction{ChatID: -100, UserID: 2, Action: "ban"})
+
+	mod.Unban(context.Background(), r)
+
+	if len(sender.unbanned) != 1 {
+		t.Fatalf("unban calls = %v", sender.unbanned)
+	}
+	if len(sender.applied) != 0 {
+		t.Fatalf("no snapshot must not turn into all-rights=true: %+v", sender.applied)
 	}
 }
 

@@ -72,3 +72,44 @@ func TestModerationStoreAppliesAndExpiresMutes(t *testing.T) {
 		t.Fatalf("audit rows = %d, want 2", actions)
 	}
 }
+
+func TestModerationStoreStoresBanSnapshot(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, "file:"+filepath.Join(t.TempDir(), "bot.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+
+	mod := NewModerationStore(s)
+	actor := domain.User{ID: 1, Username: "admin"}
+	target := domain.User{ID: 2, Username: "bad"}
+	perms := domain.ChatPermissions{CanSendMessages: true, CanInviteUsers: true}
+	state := domain.Ban{ChatID: -100, UserID: 2, CreatedBy: 1, Reason: "raid", Permissions: &perms}
+	action := domain.ModAction{ChatID: -100, UserID: 2, ActorID: 1, Action: "ban", Reason: "raid"}
+
+	if err := mod.ApplyBan(ctx, action, state, actor, target); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := mod.GetBan(ctx, -100, 2)
+	if err != nil || stored.Permissions == nil || *stored.Permissions != perms {
+		t.Fatalf("stored ban = %+v, err = %v", stored, err)
+	}
+
+	// Re-banning a banned user has no fresh snapshot; the old one must survive.
+	if err := mod.ApplyBan(ctx, action, domain.Ban{ChatID: -100, UserID: 2, CreatedBy: 1}, actor, target); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = mod.GetBan(ctx, -100, 2)
+	if err != nil || stored.Permissions == nil || *stored.Permissions != perms {
+		t.Fatalf("snapshot lost after re-ban: %+v, err = %v", stored, err)
+	}
+
+	if err := mod.ApplyUnban(ctx, domain.ModAction{ChatID: -100, UserID: 2, ActorID: 1, Action: "unban"}, actor, target); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = mod.GetBan(ctx, -100, 2)
+	if err != nil || stored.Permissions != nil {
+		t.Fatalf("ban state after unban = %+v, err = %v", stored, err)
+	}
+}

@@ -302,6 +302,24 @@ FROM moderation_actions ORDER BY id`)
 	}
 	_ = rows.Close()
 
+	rows, err = r.q.QueryContext(ctx, `SELECT `+banColumns+` FROM bans ORDER BY chat_id, user_id`)
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		b, err := scanBan(rows)
+		if err != nil {
+			_ = rows.Close()
+			return out, err
+		}
+		out.Bans = append(out.Bans, b)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return out, err
+	}
+	_ = rows.Close()
+
 	// RefRepo.scanRefPosts closes the rows itself.
 	refRows, err := r.q.QueryContext(ctx, `
 SELECT id, chat_id, thread_id, user_id, message_id, media_group_id, kind, code,
