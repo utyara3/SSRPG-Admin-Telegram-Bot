@@ -5,9 +5,7 @@ services:
       dockerfile: deployments/Dockerfile
     restart: unless-stopped
     env_file:
-      # Optional in CI; fill it locally with real secrets (never committed).
       - path: ../configs/.env
-        required: false
     environment:
       DB_DSN: file:data/bot.db
       LOG_FILE: logs/bot.log
