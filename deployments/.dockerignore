@@ -1,0 +1,16 @@
+.git
+.github
+.direnv
+
+.env
+.env.*
+!.env.example
+
+data/
+logs/
+backups/
+
+*.db
+*.db-shm
+*.db-wal
+*.log

@@ -1,17 +1,19 @@
-# Local secrets and environment
-configs/.env
+# Secrets
 .env
+.env.*
+!.env.example
 
 # Runtime data
-data/
-logs/
-bin/
-backups/
+/data/*
+/logs/*
+/backups/*
 
-# Nix / direnv generated caches (keep .envrc, flake.nix and flake.lock tracked)
-.direnv/
-
-# Go build/test artifacts
+# Build artifacts
+/bin/
+/dist/
+coverage.out
 *.test
-*.out
-coverage.txt
+
+# Local files
+.DS_Store
+.direnv/
