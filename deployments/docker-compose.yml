@@ -6,6 +6,7 @@ services:
     restart: unless-stopped
     env_file:
       - path: ../configs/.env
+        required: false
     environment:
       DB_DSN: file:data/bot.db
       LOG_FILE: logs/bot.log
